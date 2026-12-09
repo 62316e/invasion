@@ -1,36 +1,43 @@
-import { definePlugin, formatClockNow, type ServerHandle } from "../../sdk/index.ts";
+import { definePlugin, type ServerHandle } from "../../sdk/index.ts";
+import { createChatLogStore } from "./store.ts";
 import { renderChatLogWindow, type ChatLogRow } from "./window.tsx";
 
+export { createChatLogStore } from "./store.ts";
+export type { ChatLogStore, StoredChatLog } from "./store.ts";
 export { renderChatLogWindow } from "./window.tsx";
 
-const MAX_ENTRIES = 100;
 const PAGE_SIZE = 13;
+
+function formatUnixClock(unixSeconds: number): string {
+  const date = new Date(unixSeconds * 1000);
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  const ss = String(date.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
 
 export const chatlogPlugin = definePlugin({
   name: "chatlog",
   setup(sdk) {
-    const logByServer = new Map<string, ChatLogRow[]>();
-
-    const getLog = (serverId: string): ChatLogRow[] => {
-      let bucket = logByServer.get(serverId);
-      if (!bucket) {
-        bucket = [];
-        logByServer.set(serverId, bucket);
-      }
-      return bucket;
-    };
+    const store = createChatLogStore(sdk.db);
+    sdk.services.provide("chatlog", store);
 
     const openWindow = async (server: ServerHandle, login: string, page = 1): Promise<void> => {
-      const all = [...getLog(server.id)].reverse();
-      const totalPages = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
+      const stored = store.listRecent(server.id, 150);
+      const rows: ChatLogRow[] = stored.map((entry) => ({
+        time: formatUnixClock(entry.createdAt),
+        nickname: entry.nickname,
+        text: entry.message,
+      }));
+      const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
       const currentPage = Math.max(1, Math.min(totalPages, page));
       const start = (currentPage - 1) * PAGE_SIZE;
 
       const node = renderChatLogWindow({
-        title: `Chat Log (${all.length})`,
+        title: `Chat Log (${rows.length})`,
         theme: sdk.getTheme(server.id),
         assetsBaseUrl: sdk.hud.getAssetsBaseUrl(),
-        rows: all.slice(start, start + PAGE_SIZE),
+        rows: rows.slice(start, start + PAGE_SIZE),
         page: currentPage,
         totalPages,
         closeAction: "inv:win:close",
@@ -54,15 +61,12 @@ export const chatlogPlugin = definePlugin({
       if (!online) {
         return;
       }
-      const bucket = getLog(server.id);
-      bucket.push({
-        time: formatClockNow(),
+      store.append({
+        serverId: server.id,
+        playerLogin: login,
         nickname: online.nickname,
-        text,
+        message: text,
       });
-      if (bucket.length > MAX_ENTRIES) {
-        bucket.splice(0, bucket.length - MAX_ENTRIES);
-      }
     });
 
     sdk.manialink.registerActionPrefix("inv:chatlog:page:", async (actionCtx) => {
@@ -80,6 +84,26 @@ export const chatlogPlugin = definePlugin({
         const server = sdk.servers.get(cmd.serverId);
         if (!server) return;
         await openWindow(server, cmd.login, 1);
+      },
+    });
+
+    sdk.chat.register({
+      name: "shrug",
+      summary: "Print ¯\\_(ツ)_/¯ to the chat",
+      async execute(cmd) {
+        const t = sdk.getTheme(cmd.serverId);
+        const extra = cmd.args.join(" ").trim();
+        const shrug = extra ? `${extra} ¯\\_(ツ)_/¯` : "¯\\_(ツ)_/¯";
+        await cmd.broadcast(`${sdk.formatPlayer(cmd.serverId, cmd.login, t.chat.text)} ${shrug}`);
+        const online = sdk.players.getOnlinePlayer(cmd.serverId, cmd.login);
+        if (online) {
+          store.append({
+            serverId: cmd.serverId,
+            playerLogin: cmd.login,
+            nickname: online.nickname,
+            message: shrug,
+          });
+        }
       },
     });
   },

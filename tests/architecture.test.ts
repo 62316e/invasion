@@ -199,6 +199,24 @@ describe("architecture boundaries", () => {
     expect(violations).toEqual([]);
   });
 
+  test("plugins and orchestrator contain zero hardcoded colors or surface styles", () => {
+    const violations: string[] = [];
+    const hardcodedColor = /\$[0-9a-fA-F]{3}|(?:bgcolor|textcolor|colorize|focusareacolor[12])="[0-9a-fA-F]{6}/;
+    const hardcodedSurface = /style="BgsPlayerCard"|substyle="BgCardSystem"/;
+    for (const root of [PLUGINS_ROOT, join(SRC_ROOT, "orchestrator")]) {
+      for (const file of collectTsFiles(root)) {
+        const content = readFileSync(file, "utf8");
+        if (hardcodedColor.test(content)) {
+          violations.push(`hardcoded-color: ${relative(PROJECT_ROOT, file)}`);
+        }
+        if (hardcodedSurface.test(content)) {
+          violations.push(`hardcoded-surface: ${relative(PROJECT_ROOT, file)}`);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
   test("contracts and sdk never import from modules, plugins, orchestrator, or testing", () => {
     const violations: string[] = [];
     for (const folder of ["contracts", "sdk"]) {

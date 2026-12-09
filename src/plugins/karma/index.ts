@@ -15,9 +15,9 @@ export const karmaPlugin = definePlugin({
       widgetId: "karma",
       title: "Map Karma",
       posX: 112,
-      posY: 68,
+      posY: 68.5,
       width: 46,
-      height: 14.5,
+      height: 15.8,
     });
 
     sdk.hud.registerWidget({
@@ -52,7 +52,7 @@ export const karmaPlugin = definePlugin({
       title: "Rate Map",
       phases: ["podium"],
       managedByHudStore: false,
-      fixedLayout: { posX: -28, posY: -56, width: 56, height: 13.5 },
+      fixedLayout: { posX: -28, posY: 80, width: 56, height: 13.5 },
       render({ runtime, login, placement }) {
         const map = runtime.snapshot().currentMap;
         if (!map || mapRatings.getPlayerVote(map.uid, login) !== null) {
@@ -72,9 +72,14 @@ export const karmaPlugin = definePlugin({
       const map = server?.snapshot().currentMap;
       if (!server || !map) return;
       const t = sdk.getTheme(serverId);
+      const prevVote = mapRatings.getPlayerVote(map.uid, login);
+      const badge = rating > 0 ? `${t.chat.success}++` : `${t.chat.error}--`;
+      if (prevVote === rating) {
+        await server.sendChatToLogin(login, `${t.chat.muted}You already rated this map ${badge}${t.chat.muted}.`);
+        return;
+      }
       const summary = mapRatings.vote(map.uid, login, rating);
       const playerLabel = sdk.formatPlayer(serverId, login, t.chat.text);
-      const badge = rating > 0 ? `${t.chat.success}++` : `${t.chat.error}--`;
       await server.sendChat(
         `${playerLabel} rated map ${badge} ${t.chat.muted}(${summary.percentage}% · ${summary.positive}+ / ${summary.negative}-)`
       );

@@ -202,6 +202,8 @@ export class MockDedicatedServer {
     this.handlers.set("WriteFile", () => true);
     this.handlers.set("CheckMapForCurrentServerParams", () => true);
     this.handlers.set("AddMap", () => true);
+    this.handlers.set("RemoveMap", () => true);
+    this.handlers.set("SaveMatchSettings", () => true);
     this.handlers.set("GetMapInfo", (params) => ({
       ...this.currentMap,
       UId: `added_${String(params[0] ?? "map")}`,
@@ -209,9 +211,34 @@ export class MockDedicatedServer {
     }));
     this.handlers.set("Kick", () => true);
     this.handlers.set("Ban", () => true);
+    this.handlers.set("UnBan", () => true);
+    this.handlers.set("BlackList", () => true);
+    this.handlers.set("UnBlackList", () => true);
+    this.handlers.set("SaveBlackList", () => true);
+    this.handlers.set("AddGuest", () => true);
+    this.handlers.set("RemoveGuest", () => true);
+    this.handlers.set("SaveGuestList", () => true);
+    this.handlers.set("GetBanList", () => []);
+    this.handlers.set("GetBlackList", () => []);
+    this.handlers.set("GetGuestList", () => []);
+    this.handlers.set("GetIgnoreList", () => []);
+    this.handlers.set("CleanBanList", () => true);
+    this.handlers.set("CleanBlackList", () => true);
     this.handlers.set("Ignore", () => true);
     this.handlers.set("UnIgnore", () => true);
     this.handlers.set("ForceSpectator", () => true);
+    this.handlers.set("ForceEndRound", () => true);
+    this.handlers.set("AutoTeamBalance", () => true);
+    this.handlers.set("GetServerPlanets", () => 5000);
+    this.handlers.set("Pay", () => 202);
+    this.handlers.set("SetServerName", () => true);
+    this.handlers.set("SetServerComment", () => true);
+    this.handlers.set("SetServerPassword", () => true);
+    this.handlers.set("SetServerPasswordForSpectator", () => true);
+    this.handlers.set("SetMaxPlayers", () => true);
+    this.handlers.set("SetMaxSpectators", () => true);
+    this.handlers.set("SetChatTime", () => true);
+    this.handlers.set("SetScriptName", () => true);
     this.handlers.set("SendBill", () => 101);
     this.handlers.set("GetValidationReplay", () => new Uint8Array([71, 66, 88, 1, 2, 3]));
     this.handlers.set("GetPlayerList", () => this.players);

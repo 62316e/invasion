@@ -46,6 +46,7 @@ export interface DedimaniaSubmitResult {
 export interface DedimaniaClient {
   readonly isOpen: boolean;
   readonly circuitOpen: boolean;
+  readonly lastError: string | null;
   readonly serverMaxRank: number;
   readonly currentMapUid: string | null;
   openSession(input: {

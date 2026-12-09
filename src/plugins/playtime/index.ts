@@ -42,9 +42,26 @@ export const playtimePlugin = definePlugin({
           return;
         }
         const summary = top
-          .map((p, idx) => `${t.chat.info}#${idx + 1} $fff${p.nickname}$z$s ${t.chat.muted}(${formatPlaytime(p.timePlayed)})`)
+          .map((p, idx) => `${t.chat.info}#${idx + 1} ${t.chat.text}${p.nickname}$z$s ${t.chat.muted}(${formatPlaytime(p.timePlayed)})`)
           .join(` ${t.chat.muted}| `);
         await cmd.reply(`${t.chat.info}Top Playtime${t.chat.text}: ${summary}`);
+      },
+    });
+
+    sdk.chat.register({
+      name: "played",
+      summary: "Show your total recorded playtime and wins",
+      async execute(cmd) {
+        const t = sdk.getTheme(cmd.serverId);
+        sdk.players.flushAllPlayTime(cmd.serverId);
+        const profile = sdk.players.getByLogin(cmd.login);
+        if (!profile) {
+          await cmd.reply(`${t.chat.muted}No playtime recorded yet.`);
+          return;
+        }
+        await cmd.reply(
+          `Your stats: ${t.chat.info}${formatPlaytime(profile.timePlayed)} ${t.chat.muted}played | ${t.chat.recordDedi}${profile.wins} ${t.chat.muted}wins`
+        );
       },
     });
   },

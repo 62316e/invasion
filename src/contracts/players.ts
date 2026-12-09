@@ -30,6 +30,8 @@ export interface PlayerStore {
   getByLogin(login: string): PlayerRecord | null;
   getByLogins(logins: readonly string[]): Map<string, PlayerRecord>;
   getTopPlaytime(limit?: number): PlayerRecord[];
+  getTopWinners(limit?: number): PlayerRecord[];
+  searchByQuery(query: string, limit?: number): PlayerRecord[];
   trackOnline(serverId: string, player: Omit<OnlinePlayer, "connectedAt">, now?: number): OnlinePlayer;
   trackOffline(serverId: string, login: string, now?: number): number;
   syncOnline(serverId: string, players: readonly Omit<OnlinePlayer, "connectedAt">[], now?: number): void;

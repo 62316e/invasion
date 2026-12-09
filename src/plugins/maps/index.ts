@@ -2,13 +2,25 @@ import { PERMISSIONS } from "../../modules/admin-groups/index.ts";
 import {
   definePlugin,
   formatRaceTime,
+  mapLapCount,
+  type DedimaniaService,
+  type LocalRecordStore,
   type ManiaExchangeClient,
+  type MapRatingStore,
+  type MxRandomOptions,
   type MxWorldRecord,
   type ServerHandle,
 } from "../../sdk/index.ts";
 import { createManiaExchangeClient } from "./mx-client.ts";
 import { createMapStore } from "./store.ts";
-import { renderMapInfoWidget, renderMapsWindow, renderNextMapWidget } from "./widgets.tsx";
+import {
+  renderMapInfoWidget,
+  renderMapsWindow,
+  renderNextMapWidget,
+  type MapsFilterMode,
+  type MapsSortColumn,
+  type MapsSortDirection,
+} from "./widgets.tsx";
 
 export { parseGbxHeader } from "./gbx-header.ts";
 export { createManiaExchangeClient } from "./mx-client.ts";
@@ -16,7 +28,15 @@ export type { ManiaExchangeClientOptions } from "./mx-client.ts";
 export { createMapStore } from "./store.ts";
 export { renderMapInfoWidget, renderMapsWindow, renderNextMapWidget } from "./widgets.tsx";
 
-const PAGE_SIZE = 13;
+const PAGE_SIZE = 12;
+
+interface MapsBrowserState {
+  filter: MapsFilterMode;
+  sortBy: MapsSortColumn;
+  sortDir: MapsSortDirection;
+  query: string;
+  page: number;
+}
 
 export const mapsPlugin = definePlugin({
   name: "maps",
@@ -69,31 +89,145 @@ export const mapsPlugin = definePlugin({
       );
     };
 
-    const openMapsWindow = async (server: ServerHandle, login: string, page = 1): Promise<void> => {
-      const pool = maps.getServerPool(server.id);
-      const totalPages = Math.max(1, Math.ceil(pool.length / PAGE_SIZE));
-      const currentPage = Math.max(1, Math.min(totalPages, page));
-      const start = (currentPage - 1) * PAGE_SIZE;
-      const queuedUids = new Set(maps.getJukebox(server.id).map((j) => j.mapUid));
+    const browserState = new Map<string, MapsBrowserState>();
+    const getBrowserState = (serverId: string, login: string): MapsBrowserState => {
+      const key = `${serverId}:${login}`;
+      let state = browserState.get(key);
+      if (!state) {
+        state = { filter: "all", sortBy: "index", sortDir: "asc", query: "", page: 1 };
+        browserState.set(key, state);
+      }
+      return state;
+    };
 
-      const rows = pool.slice(start, start + PAGE_SIZE).map((m, idx) => ({
-        index: start + idx + 1,
-        uid: m.uid,
-        name: m.name,
-        author: m.author,
-        authorTime: formatRaceTime(m.authorTime),
-        jukeboxAction: `inv:jb:${m.uid}`,
-        isQueued: queuedUids.has(m.uid),
+    const openMapsWindow = async (server: ServerHandle, login: string, page?: number): Promise<void> => {
+      const state = getBrowserState(server.id, login);
+      if (page !== undefined) {
+        state.page = page;
+      }
+      const pool = maps.getServerPool(server.id);
+      const queuedUids = new Set(maps.getJukebox(server.id).map((j) => j.mapUid));
+      const localRecords = sdk.services.get<LocalRecordStore>("local-records");
+      const karmaStore = sdk.services.get<MapRatingStore>("karma");
+      const dediSvc = sdk.services.get<DedimaniaService>("dedimania");
+      const dediRanks = dediSvc?.getPlayerMapRanks?.(login) ?? new Map<string, number>();
+      const t = sdk.getTheme(server.id);
+
+      const enriched = pool.map((m, poolIndex) => {
+        const laps = mapLapCount(m);
+        const rec = localRecords?.getPlayerRecord(m.uid, login, laps) ?? null;
+        const dediRank = dediRanks.get(m.uid) ?? null;
+        const karma = karmaStore?.getSummary(m.uid) ?? { positive: 0, negative: 0, total: 0, percentage: 0 };
+        const isQueued = queuedUids.has(m.uid);
+        return {
+          map: m,
+          poolIndex: poolIndex + 1,
+          rank: rec?.rank ?? null,
+          dediRank,
+          karmaPercent: karma.total > 0 ? karma.percentage : null,
+          karmaTotal: karma.total,
+          isQueued,
+        };
+      });
+
+      const q = state.query.trim().toLowerCase();
+      const filtered = enriched.filter((item) => {
+        if (q) {
+          const matchesName = item.map.nameStripped.toLowerCase().includes(q);
+          const matchesAuthor = item.map.author.toLowerCase().includes(q);
+          if (!matchesName && !matchesAuthor) {
+            return false;
+          }
+        }
+        if (state.filter === "norec") return item.rank === null;
+        if (state.filter === "nodedi") return item.dediRank === null;
+        if (state.filter === "finished") return item.rank !== null;
+        if (state.filter === "rated") return item.karmaTotal > 0;
+        if (state.filter === "jb") return item.isQueued;
+        return true;
+      });
+
+      const dir = state.sortDir === "asc" ? 1 : -1;
+      filtered.sort((a, b) => {
+        switch (state.sortBy) {
+          case "name":
+            return a.map.nameStripped.localeCompare(b.map.nameStripped) * dir;
+          case "author":
+            return a.map.author.localeCompare(b.map.author) * dir;
+          case "at":
+            return ((a.map.authorTime || Number.MAX_SAFE_INTEGER) - (b.map.authorTime || Number.MAX_SAFE_INTEGER)) * dir;
+          case "karma": {
+            const ak = a.karmaPercent ?? -1;
+            const bk = b.karmaPercent ?? -1;
+            if (ak === bk) return (a.poolIndex - b.poolIndex) * dir;
+            return (ak - bk) * dir;
+          }
+          case "rank": {
+            const ar = a.rank ?? Number.MAX_SAFE_INTEGER;
+            const br = b.rank ?? Number.MAX_SAFE_INTEGER;
+            if (ar === br) return a.poolIndex - b.poolIndex;
+            return (ar - br) * dir;
+          }
+          case "dedi": {
+            const ad = a.dediRank ?? Number.MAX_SAFE_INTEGER;
+            const bd = b.dediRank ?? Number.MAX_SAFE_INTEGER;
+            if (ad === bd) return a.poolIndex - b.poolIndex;
+            return (ad - bd) * dir;
+          }
+          default:
+            return (a.poolIndex - b.poolIndex) * dir;
+        }
+      });
+
+      const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+      const currentPage = Math.max(1, Math.min(totalPages, state.page));
+      state.page = currentPage;
+      const start = (currentPage - 1) * PAGE_SIZE;
+
+      const formatKarmaCell = (pct: number | null): string => {
+        if (pct === null) return `${t.chat.muted}-`;
+        const color = pct >= 60 ? t.chat.success : pct >= 40 ? t.chat.warning : t.chat.error;
+        return `${color}${pct}%`;
+      };
+
+      const formatLocalRankCell = (rank: number | null): string => {
+        if (rank === null) return `${t.chat.muted}-`;
+        if (rank === 1) return `${t.chat.recordLocal}#1`;
+        if (rank <= 3) return `${t.chat.accent}#${rank}`;
+        return `${t.chat.text}#${rank}`;
+      };
+
+      const formatDediRankCell = (rank: number | null): string => {
+        if (rank === null) return `${t.chat.muted}-`;
+        if (rank === 1) return `${t.chat.recordDedi}#1`;
+        if (rank <= 3) return `${t.chat.warning}#${rank}`;
+        return `${t.chat.text}#${rank}`;
+      };
+
+      const rows = filtered.slice(start, start + PAGE_SIZE).map((entry) => ({
+        index: entry.poolIndex,
+        uid: entry.map.uid,
+        name: entry.map.name,
+        author: entry.map.author,
+        authorTime: entry.map.authorTime > 0 ? formatRaceTime(entry.map.authorTime) : "-",
+        karmaText: formatKarmaCell(entry.karmaPercent),
+        playerRankText: formatLocalRankCell(entry.rank),
+        dediRankText: formatDediRankCell(entry.dediRank),
+        jukeboxAction: `inv:jb:${entry.map.uid}`,
+        isQueued: entry.isQueued,
       }));
 
-      const t = sdk.getTheme(server.id);
       const node = renderMapsWindow({
-        title: `Maps (${pool.length}) — Click to Jukebox`,
+        title: `Maps (${filtered.length}/${pool.length}) — Click to Jukebox`,
         theme: t,
         assetsBaseUrl: sdk.hud.getAssetsBaseUrl(),
         rows,
         page: currentPage,
         totalPages,
+        filter: state.filter,
+        sortBy: state.sortBy,
+        sortDir: state.sortDir,
+        query: state.query || undefined,
         closeAction: "inv:win:close",
         prevAction: currentPage > 1 ? `inv:win:maps:${currentPage - 1}` : undefined,
         nextAction: currentPage < totalPages ? `inv:win:maps:${currentPage + 1}` : undefined,
@@ -119,12 +253,24 @@ export const mapsPlugin = definePlugin({
         maps.upsertMaps(mapRows);
         maps.syncServerPool(server.id, poolUids);
       }
+      if (currentMap) {
+        maps.recordHistory(server.id, {
+          mapUid: currentMap.uid,
+          mapName: currentMap.name,
+          fileName: currentMap.fileName,
+        });
+      }
       refreshMxWr(server, currentMap?.uid ?? null);
     });
 
     sdk.events.on("mapBegin", ({ server, map }) => {
       if (map) {
         maps.upsertMaps([{ ...map, nameStripped: sdk.chat.stripFormatting(map.name) }]);
+        maps.recordHistory(server.id, {
+          mapUid: map.uid,
+          mapName: map.name,
+          fileName: map.fileName,
+        });
       }
       refreshMxWr(server, map?.uid ?? null);
     });
@@ -271,23 +417,93 @@ export const mapsPlugin = definePlugin({
     sdk.manialink.registerActionPrefix("inv:win:maps:", async (actionCtx) => {
       const server = sdk.servers.get(actionCtx.serverId);
       if (!server) return;
-      const page = Number.parseInt(actionCtx.action.slice("inv:win:maps:".length), 10) || 1;
+      const tail = actionCtx.action.slice("inv:win:maps:".length);
+      const state = getBrowserState(actionCtx.serverId, actionCtx.login);
+      if (tail.startsWith("filter:")) {
+        const mode = tail.slice("filter:".length) as MapsFilterMode;
+        if (mode === "all" || mode === "norec" || mode === "nodedi" || mode === "finished" || mode === "rated" || mode === "jb") {
+          state.filter = mode;
+          state.page = 1;
+        }
+        await openMapsWindow(server, actionCtx.login);
+        return;
+      }
+      if (tail.startsWith("sort:")) {
+        const col = tail.slice("sort:".length) as MapsSortColumn;
+        if (
+          col === "index" ||
+          col === "name" ||
+          col === "author" ||
+          col === "at" ||
+          col === "karma" ||
+          col === "rank" ||
+          col === "dedi"
+        ) {
+          if (state.sortBy === col) {
+            state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+          } else {
+            state.sortBy = col;
+            state.sortDir = col === "karma" ? "desc" : "asc";
+          }
+          state.page = 1;
+        }
+        await openMapsWindow(server, actionCtx.login);
+        return;
+      }
+      if (tail === "clearq") {
+        state.query = "";
+        state.page = 1;
+        await openMapsWindow(server, actionCtx.login);
+        return;
+      }
+      const page = Number.parseInt(tail, 10) || 1;
       await openMapsWindow(server, actionCtx.login, page);
     });
+
+    const canEnqueueForPlayer = (serverId: string, login: string): { ok: boolean; limit: number } => {
+      if (sdk.hasPermission(serverId, login, PERMISSIONS.MAP_JUKEBOX)) {
+        return { ok: true, limit: 0 };
+      }
+      const limit = Math.max(1, sdk.settings.getEffective<number>(serverId, "maps", "maxJukeboxPerPlayer", 2));
+      const count = maps.getPlayerJukeboxCount(serverId, login);
+      return { ok: count < limit, limit };
+    };
+
+    const detectServerEnv = (server: ServerHandle): string | undefined => {
+      const snap = server.snapshot();
+      const env = snap.currentMap?.environment?.trim();
+      if (env && env.length > 0) {
+        return env;
+      }
+      const title = snap.titleId.toLowerCase();
+      if (title.includes("valley")) return "Valley";
+      if (title.includes("canyon")) return "Canyon";
+      if (title.includes("stadium")) return "Stadium";
+      if (title.includes("lagoon")) return "Lagoon";
+      return undefined;
+    };
 
     sdk.manialink.registerActionPrefix("inv:jb:", async (actionCtx) => {
       const server = sdk.servers.get(actionCtx.serverId);
       if (!server) return;
+      const t = sdk.getTheme(actionCtx.serverId);
       const uid = actionCtx.action.slice("inv:jb:".length);
       const map = maps.getServerPool(actionCtx.serverId).find((m) => m.uid === uid);
       if (!map) return;
+      const quota = canEnqueueForPlayer(actionCtx.serverId, actionCtx.login);
+      if (!quota.ok) {
+        await server.sendChatToLogin(
+          actionCtx.login,
+          `${t.chat.warning}You already have ${quota.limit} map(s) in the jukebox. Use ${t.chat.accent}/drop${t.chat.warning} first.`
+        );
+        return;
+      }
       const queued = maps.enqueueJukebox(actionCtx.serverId, {
         mapUid: map.uid,
         fileName: map.fileName,
         mapName: map.name,
         requestedBy: actionCtx.login,
       });
-      const t = sdk.getTheme(actionCtx.serverId);
       if (queued) {
         const playerLabel = sdk.formatPlayer(actionCtx.serverId, actionCtx.login, t.chat.text);
         const mapLabel = sdk.formatMap(map.name, t.chat.text);
@@ -296,7 +512,7 @@ export const mapsPlugin = definePlugin({
       } else {
         await server.sendChatToLogin(actionCtx.login, `${t.chat.warning}${map.nameStripped} is already in the jukebox.`);
       }
-      await openMapsWindow(server, actionCtx.login, 1);
+      await openMapsWindow(server, actionCtx.login);
     });
 
     const addMapFromMx = async (
@@ -371,30 +587,21 @@ export const mapsPlugin = definePlugin({
     sdk.chat.register({
       name: "list",
       aliases: ["maps"],
-      summary: "List or search maps in this server pool",
+      summary: "Open the interactive maps window (/list [query])",
       async execute(cmd) {
         const t = sdk.getTheme(cmd.serverId);
+        const server = sdk.servers.get(cmd.serverId);
+        if (!server) return;
         const pool = maps.getServerPool(cmd.serverId);
-        const query = cmd.args.join(" ").trim().toLowerCase();
-        const filtered = query
-          ? pool.filter(
-              (m) => m.nameStripped.toLowerCase().includes(query) || m.author.toLowerCase().includes(query)
-            )
-          : pool;
-
-        if (filtered.length === 0) {
-          await cmd.reply(`${t.chat.warning}No matching maps found.`);
+        if (pool.length === 0) {
+          await cmd.reply(`${t.chat.warning}No maps in this server pool.`);
           return;
         }
-        const top = filtered
-          .slice(0, 10)
-          .map((m, idx) => `${t.chat.accent}${idx + 1}. ${sdk.formatMap(m.name, t.chat.muted)}(${m.author})`)
-          .join(` ${t.chat.muted}| `);
-        await cmd.reply(`Maps (${t.chat.accent}${filtered.length}${t.chat.text}): ${top}`);
-        const server = sdk.servers.get(cmd.serverId);
-        if (server && !query) {
-          await openMapsWindow(server, cmd.login, 1);
-        }
+        const query = cmd.args.join(" ").trim();
+        const state = getBrowserState(cmd.serverId, cmd.login);
+        state.query = query;
+        state.page = 1;
+        await openMapsWindow(server, cmd.login, 1);
       },
     });
 
@@ -424,6 +631,14 @@ export const mapsPlugin = definePlugin({
         );
         if (!match) {
           await cmd.reply(`${t.chat.warning}No map matching "${query}".`);
+          return;
+        }
+
+        const quota = canEnqueueForPlayer(cmd.serverId, cmd.login);
+        if (!quota.ok) {
+          await cmd.reply(
+            `${t.chat.warning}You already have ${quota.limit} map(s) in the jukebox. Use ${t.chat.accent}/drop${t.chat.warning} first.`
+          );
           return;
         }
 
@@ -489,6 +704,7 @@ export const mapsPlugin = definePlugin({
             await cmd.reply(`Usage: ${t.chat.accent}/mx search <query>`);
             return;
           }
+          await cmd.reply(`${t.chat.info}Searching ManiaExchange for "${query}"...`);
           const results = await maniaExchange.searchMaps(site, query, 8);
           if (results.length === 0) {
             await cmd.reply(`${t.chat.warning}No MX maps found for "${query}".`);
@@ -507,6 +723,7 @@ export const mapsPlugin = definePlugin({
             await cmd.reply(`${t.chat.warning}No active map.`);
             return;
           }
+          await cmd.reply(`${t.chat.info}Looking up current map on ManiaExchange...`);
           const info = await maniaExchange.getMapByUid(site, current.uid);
           if (!info) {
             await cmd.reply(`${t.chat.muted}Current map was not found on ManiaExchange.`);
@@ -525,9 +742,499 @@ export const mapsPlugin = definePlugin({
     sdk.chat.register({
       name: "add",
       aliases: ["mxadd", "addmx"],
+      adminShortcut: true,
       summary: "Add a map by ManiaExchange ID",
       async execute(cmd) {
         await addMapFromMx(cmd.serverId, cmd.login, cmd.args[0] ?? "", cmd.reply, cmd.broadcast);
+      },
+    });
+
+    sdk.chat.register({
+      name: "rmx",
+      aliases: ["mxrandom"],
+      adminShortcut: true,
+      summary: "Add a random MX map for current env (/rmx [short|med|long] [nodedi] [new] [awards:N] [author:Name])",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        if (!server) return;
+        const t = sdk.getTheme(cmd.serverId);
+        if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.MAP_ADD_MX)) {
+          await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.MAP_ADD_MX}).`);
+          return;
+        }
+        if (!maniaExchange.getRandomMaps) {
+          await cmd.reply(`${t.chat.error}Random ManiaExchange lookup is not supported by this MX client.`);
+          return;
+        }
+
+        let env = detectServerEnv(server);
+        let minLengthMs: number | undefined;
+        let maxLengthMs: number | undefined;
+        let author: string | undefined;
+        let minAwards: number | undefined;
+        let noDedi = false;
+        let onlyNew = false;
+
+        for (const rawArg of cmd.args) {
+          const lower = rawArg.toLowerCase();
+          if (lower === "short") {
+            maxLengthMs = 30000;
+          } else if (lower === "med" || lower === "medium") {
+            minLengthMs = 30000;
+            maxLengthMs = 60000;
+          } else if (lower === "long") {
+            minLengthMs = 60000;
+          } else if (lower === "nodedi" || lower === "nodr") {
+            noDedi = true;
+          } else if (lower === "new" || lower === "unplayed" || lower === "nolocal") {
+            onlyNew = true;
+          } else if (lower.startsWith("author:")) {
+            author = rawArg.slice("author:".length).trim() || undefined;
+          } else if (lower.startsWith("awards:")) {
+            const parsed = Number.parseInt(rawArg.slice("awards:".length), 10);
+            if (Number.isFinite(parsed) && parsed > 0) minAwards = parsed;
+          } else if (lower.startsWith("env:")) {
+            env = rawArg.slice("env:".length).trim() || env;
+          }
+        }
+
+        const site = server.snapshot().mxSite;
+        const filterSummary = cmd.args.length > 0 ? ` (${cmd.args.join(" ")})` : "";
+        await cmd.reply(
+          `${t.chat.info}Searching ManiaExchange for a random ${env ? `${env} ` : ""}map${filterSummary}...`
+        );
+        const opts: MxRandomOptions = {
+          environment: env,
+          minLengthMs,
+          maxLengthMs,
+          author,
+          minAwards,
+          count: noDedi || onlyNew ? 6 : 3,
+        };
+        const candidates = await maniaExchange.getRandomMaps(site, opts);
+        if (candidates.length === 0) {
+          await cmd.reply(`${t.chat.warning}No random MX maps matched your filters.`);
+          return;
+        }
+
+        const poolUids = new Set(maps.getServerPool(cmd.serverId).map((m) => m.uid));
+        const localRecs = sdk.services.get<LocalRecordStore>("local-records");
+        const dediSvc = sdk.services.get<DedimaniaService>("dedimania");
+        const playerDediUids = noDedi && dediSvc?.getPlayerKnownUids ? await dediSvc.getPlayerKnownUids(cmd.login) : null;
+
+        const filtered = candidates.filter((m) => {
+          if (onlyNew) {
+            if (poolUids.has(m.mapUid)) return false;
+            if (localRecs?.hasAnyRecord?.(m.mapUid, cmd.login)) return false;
+          }
+          if (noDedi && playerDediUids?.has(m.mapUid)) {
+            return false;
+          }
+          return true;
+        });
+
+        const list = filtered.length > 0 ? filtered : [];
+        if (list.length === 0) {
+          await cmd.reply(`${t.chat.warning}No random MX map passed your nodedi/new filters. Try again.`);
+          return;
+        }
+
+        let lastError = "No valid GBX candidate downloaded";
+        for (const pick of list.slice(0, 5)) {
+          const dl = await maniaExchange.downloadMap(site, pick.mapId);
+          if (!dl.ok || !dl.bytes) {
+            lastError = dl.reason ?? `MX #${pick.mapId} download failed`;
+            continue;
+          }
+          const header = maps.parseGbxHeader(dl.bytes);
+          if (!header) {
+            lastError = `MX #${pick.mapId} has unreadable GBX header`;
+            continue;
+          }
+          const relPath = `Downloaded/mx_${pick.mapId}.Map.Gbx`;
+          try {
+            const added = await server.addMapFromBytes(relPath, dl.bytes);
+            if (added) {
+              maps.upsertMaps([{ ...added, nameStripped: sdk.chat.stripFormatting(added.name) }]);
+              const existingUids = maps.getServerPool(server.id).map((m) => m.uid);
+              if (!existingUids.includes(added.uid)) {
+                maps.syncServerPool(server.id, [...existingUids, added.uid]);
+              }
+            }
+            const mapUid = added?.uid ?? header.uid;
+            const mapName = added?.name || header.name || pick.name;
+            const fileName = added?.fileName || relPath;
+            maps.enqueueJukebox(cmd.serverId, { mapUid, fileName, mapName, requestedBy: cmd.login });
+            await cmd.broadcast(
+              `${sdk.formatPlayer(cmd.serverId, cmd.login)} added random MX map ${sdk.formatMap(mapName, t.chat.text)} ${t.chat.muted}(MX #${pick.mapId}${env ? `, ${env}` : ""})${t.chat.text} to jukebox.`
+            );
+            await sdk.hud.renderServer(server);
+            return;
+          } catch (error) {
+            lastError = error instanceof Error ? error.message : String(error);
+            sdk.logger.warn("RMX candidate add failed, trying next", {
+              mapId: pick.mapId,
+              error: lastError,
+            });
+          }
+        }
+        await cmd.reply(`${t.chat.error}Failed to download/add a valid random MX map: ${lastError}`);
+      },
+    });
+
+    sdk.chat.register({
+      name: "addpack",
+      adminShortcut: true,
+      summary: "Import maps from a ManiaExchange mappack (/addpack <packId>)",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        if (!server) return;
+        const t = sdk.getTheme(cmd.serverId);
+        if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.MAP_ADD_MX)) {
+          await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.MAP_ADD_MX}).`);
+          return;
+        }
+        const packId = Number.parseInt(cmd.args[0] ?? "", 10);
+        if (!Number.isFinite(packId) || packId <= 0) {
+          await cmd.reply(`Usage: ${t.chat.accent}//addpack <packId>`);
+          return;
+        }
+        if (!maniaExchange.getMapPackMaps) {
+          await cmd.reply(`${t.chat.error}Mappack import is not supported by this MX client.`);
+          return;
+        }
+        const site = server.snapshot().mxSite;
+        await cmd.reply(`${t.chat.info}Fetching ManiaExchange mappack #${packId}...`);
+        const packMaps = await maniaExchange.getMapPackMaps(site, packId);
+        if (packMaps.length === 0) {
+          await cmd.reply(`${t.chat.warning}MX mappack #${packId} not found or empty.`);
+          return;
+        }
+        await cmd.reply(
+          `${t.chat.info}Downloading up to ${Math.min(25, packMaps.length)} map(s) from MX pack #${packId}...`
+        );
+        const existingUids = new Set(maps.getServerPool(server.id).map((m) => m.uid));
+        let addedCount = 0;
+        let skippedCount = 0;
+        const newUids: string[] = [];
+        for (const item of packMaps.slice(0, 25)) {
+          if (item.mapUid && existingUids.has(item.mapUid)) {
+            skippedCount++;
+            continue;
+          }
+          const dl = await maniaExchange.downloadMap(site, item.mapId);
+          if (!dl.ok || !dl.bytes || !maps.parseGbxHeader(dl.bytes)) {
+            skippedCount++;
+            continue;
+          }
+          try {
+            const added = await server.addMapFromBytes(`Downloaded/mx_${item.mapId}.Map.Gbx`, dl.bytes);
+            if (added) {
+              maps.upsertMaps([{ ...added, nameStripped: sdk.chat.stripFormatting(added.name) }]);
+              if (!existingUids.has(added.uid)) {
+                existingUids.add(added.uid);
+                newUids.push(added.uid);
+              }
+            }
+            addedCount++;
+          } catch (error) {
+            sdk.logger.warn("Mappack map add failed", { packId, mapId: item.mapId, error: String(error) });
+            skippedCount++;
+          }
+        }
+        if (newUids.length > 0) {
+          maps.syncServerPool(server.id, [...maps.getServerPool(server.id).map((m) => m.uid), ...newUids]);
+        }
+        await cmd.broadcast(
+          `${sdk.formatPlayer(cmd.serverId, cmd.login)} imported MX pack #${packId}: ${t.chat.success}${addedCount} added${t.chat.muted}, ${skippedCount} skipped.`
+        );
+      },
+    });
+
+    sdk.chat.register({
+      name: "mxupdate",
+      adminShortcut: true,
+      summary: "Re-download the current map via ManiaExchange",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        const current = server?.snapshot().currentMap;
+        if (!server || !current) return;
+        const t = sdk.getTheme(cmd.serverId);
+        if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.MAP_ADD_MX)) {
+          await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.MAP_ADD_MX}).`);
+          return;
+        }
+        const site = server.snapshot().mxSite;
+        await cmd.reply(`${t.chat.info}Looking up current map on ManiaExchange...`);
+        const info = await maniaExchange.getMapByUid(site, current.uid);
+        if (!info) {
+          await cmd.reply(`${t.chat.warning}Current map was not found on ManiaExchange.`);
+          return;
+        }
+        await addMapFromMx(cmd.serverId, cmd.login, String(info.mapId), cmd.reply, cmd.broadcast);
+      },
+    });
+
+    sdk.chat.register({
+      name: "nextmap",
+      summary: "Show the upcoming map",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        if (!server) return;
+        const t = sdk.getTheme(cmd.serverId);
+        const queued = maps.peekJukebox(cmd.serverId);
+        if (queued) {
+          await cmd.reply(
+            `Next map (jukebox): ${sdk.formatMap(queued.mapName, t.chat.muted)} (by ${sdk.formatPlayer(cmd.serverId, queued.requestedBy, t.chat.muted)})`
+          );
+          return;
+        }
+        const next = server.snapshot().nextMap;
+        if (!next) {
+          await cmd.reply(`${t.chat.muted}Next map is unknown.`);
+          return;
+        }
+        await cmd.reply(
+          `Next map: ${sdk.formatMap(next.name, t.chat.muted)} by ${resolveAuthor(cmd.serverId, next.author)}`
+        );
+      },
+    });
+
+    sdk.chat.register({
+      name: "mapinfo",
+      summary: "Show detailed info for the current map",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        const map = server?.snapshot().currentMap;
+        if (!server || !map) return;
+        const t = sdk.getTheme(cmd.serverId);
+        const wr = mxWrByServer.get(cmd.serverId)?.wr;
+        const mxPart = wr ? ` | ${t.chat.recordDedi}MX WR ${formatRaceTime(wr.timeMs)}` : "";
+        await cmd.reply(
+          `${sdk.formatMap(map.name, t.chat.text)} ${t.chat.muted}by ${resolveAuthor(cmd.serverId, map.author)} [${map.environment || "?"}] | ${t.chat.success}AT ${formatRaceTime(map.authorTime)}${t.chat.muted} | Gold ${formatRaceTime(map.goldTime)} | CPs: ${map.nbCheckpoints}${mxPart}`
+        );
+      },
+    });
+
+    sdk.chat.register({
+      name: "history",
+      summary: "Show recently played maps on this server",
+      async execute(cmd) {
+        const t = sdk.getTheme(cmd.serverId);
+        const hist = maps.getHistory(cmd.serverId, 10);
+        if (hist.length === 0) {
+          await cmd.reply(`${t.chat.muted}No map history recorded yet.`);
+          return;
+        }
+        const list = hist
+          .map((h, i) => `${t.chat.accent}${i + 1}. ${sdk.formatMap(h.mapName, t.chat.muted)}`)
+          .join(` ${t.chat.muted}| `);
+        await cmd.reply(`Recent Maps: ${list}`);
+      },
+    });
+
+    sdk.chat.register({
+      name: "best",
+      summary: "Show highest-rated maps in this server pool",
+      async execute(cmd) {
+        const t = sdk.getTheme(cmd.serverId);
+        const karma = sdk.services.get<MapRatingStore>("karma");
+        if (!karma) {
+          await cmd.reply(`${t.chat.muted}Karma plugin is not loaded.`);
+          return;
+        }
+        const scored = maps
+          .getServerPool(cmd.serverId)
+          .map((m) => ({ map: m, summary: karma.getSummary(m.uid) }))
+          .filter((item) => item.summary.total > 0)
+          .sort((a, b) => b.summary.percentage - a.summary.percentage || b.summary.total - a.summary.total)
+          .slice(0, 8);
+        if (scored.length === 0) {
+          await cmd.reply(`${t.chat.muted}No rated maps yet.`);
+          return;
+        }
+        const list = scored
+          .map(
+            (s, i) =>
+              `${t.chat.accent}${i + 1}. ${sdk.formatMap(s.map.name, t.chat.muted)}(${t.chat.success}${s.summary.percentage}%${t.chat.muted})`
+          )
+          .join(` ${t.chat.muted}| `);
+        await cmd.reply(`Best Rated Maps: ${list}`);
+      },
+    });
+
+    sdk.chat.register({
+      name: "worst",
+      summary: "Show lowest-rated maps in this server pool",
+      async execute(cmd) {
+        const t = sdk.getTheme(cmd.serverId);
+        const karma = sdk.services.get<MapRatingStore>("karma");
+        if (!karma) {
+          await cmd.reply(`${t.chat.muted}Karma plugin is not loaded.`);
+          return;
+        }
+        const scored = maps
+          .getServerPool(cmd.serverId)
+          .map((m) => ({ map: m, summary: karma.getSummary(m.uid) }))
+          .filter((item) => item.summary.total > 0)
+          .sort((a, b) => a.summary.percentage - b.summary.percentage || b.summary.total - a.summary.total)
+          .slice(0, 8);
+        if (scored.length === 0) {
+          await cmd.reply(`${t.chat.muted}No rated maps yet.`);
+          return;
+        }
+        const list = scored
+          .map(
+            (s, i) =>
+              `${t.chat.accent}${i + 1}. ${sdk.formatMap(s.map.name, t.chat.muted)}(${t.chat.error}${s.summary.percentage}%${t.chat.muted})`
+          )
+          .join(` ${t.chat.muted}| `);
+        await cmd.reply(`Worst Rated Maps: ${list}`);
+      },
+    });
+
+    sdk.chat.register({
+      name: "removethis",
+      adminShortcut: true,
+      summary: "Remove the current map from the server rotation",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        const map = server?.snapshot().currentMap;
+        if (!server || !map) return;
+        const t = sdk.getTheme(cmd.serverId);
+        if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.MAP_REMOVE)) {
+          await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.MAP_REMOVE}).`);
+          return;
+        }
+        await server.removeMap(map.fileName, false);
+        maps.removeFromServerPool(cmd.serverId, map.uid);
+        await cmd.broadcast(
+          `Admin ${sdk.formatPlayer(cmd.serverId, cmd.login)} removed ${sdk.formatMap(map.name, t.chat.text)} from the rotation.`
+        );
+      },
+    });
+
+    sdk.chat.register({
+      name: "erasethis",
+      adminShortcut: true,
+      summary: "Remove the current map and delete its local file",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        const map = server?.snapshot().currentMap;
+        if (!server || !map) return;
+        const t = sdk.getTheme(cmd.serverId);
+        if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.MAP_REMOVE)) {
+          await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.MAP_REMOVE}).`);
+          return;
+        }
+        await server.removeMap(map.fileName, true);
+        maps.removeFromServerPool(cmd.serverId, map.uid);
+        await cmd.broadcast(
+          `Admin ${sdk.formatPlayer(cmd.serverId, cmd.login)} erased ${sdk.formatMap(map.name, t.chat.text)}.`
+        );
+      },
+    });
+
+    sdk.chat.register({
+      name: "replaymap",
+      adminShortcut: true,
+      summary: "Queue the current map to replay next",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        const map = server?.snapshot().currentMap;
+        if (!server || !map) return;
+        const t = sdk.getTheme(cmd.serverId);
+        if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.MAP_RESTART)) {
+          await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.MAP_RESTART}).`);
+          return;
+        }
+        maps.prependJukebox(cmd.serverId, {
+          mapUid: map.uid,
+          fileName: map.fileName,
+          mapName: map.name,
+          requestedBy: cmd.login,
+        });
+        await cmd.broadcast(
+          `Admin ${sdk.formatPlayer(cmd.serverId, cmd.login)} queued ${sdk.formatMap(map.name, t.chat.text)} to replay next.`
+        );
+        await sdk.hud.renderServer(server);
+      },
+    });
+
+    sdk.chat.register({
+      name: "previous",
+      adminShortcut: true,
+      summary: "Queue the previously played map next",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        if (!server) return;
+        const t = sdk.getTheme(cmd.serverId);
+        if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.MAP_RESTART)) {
+          await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.MAP_RESTART}).`);
+          return;
+        }
+        const currentUid = server.snapshot().currentMap?.uid;
+        const prev = maps.getHistory(cmd.serverId, 5).find((h) => h.mapUid !== currentUid);
+        if (!prev) {
+          await cmd.reply(`${t.chat.warning}No previous map found in history.`);
+          return;
+        }
+        maps.prependJukebox(cmd.serverId, {
+          mapUid: prev.mapUid,
+          fileName: prev.fileName,
+          mapName: prev.mapName,
+          requestedBy: cmd.login,
+        });
+        await cmd.broadcast(
+          `Admin ${sdk.formatPlayer(cmd.serverId, cmd.login)} queued previous map ${sdk.formatMap(prev.mapName, t.chat.text)} next.`
+        );
+        await sdk.hud.renderServer(server);
+      },
+    });
+
+    sdk.chat.register({
+      name: "clearjukebox",
+      aliases: ["clearjb"],
+      adminShortcut: true,
+      summary: "Clear all maps from the jukebox",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        if (!server) return;
+        const t = sdk.getTheme(cmd.serverId);
+        if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.MAP_JUKEBOX)) {
+          await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.MAP_JUKEBOX}).`);
+          return;
+        }
+        maps.clearJukebox(cmd.serverId);
+        await cmd.broadcast(`Admin ${sdk.formatPlayer(cmd.serverId, cmd.login)} cleared the jukebox.`);
+        await sdk.hud.renderServer(server);
+      },
+    });
+
+    sdk.chat.register({
+      name: "shuffle",
+      adminShortcut: true,
+      summary: "Shuffle the server map pool order",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        if (!server) return;
+        const t = sdk.getTheme(cmd.serverId);
+        if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.MAP_JUKEBOX)) {
+          await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.MAP_JUKEBOX}).`);
+          return;
+        }
+        const pool = maps.getServerPool(cmd.serverId).map((m) => m.uid);
+        for (let i = pool.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const tmp = pool[i];
+          const swap = pool[j];
+          if (tmp !== undefined && swap !== undefined) {
+            pool[i] = swap;
+            pool[j] = tmp;
+          }
+        }
+        maps.syncServerPool(cmd.serverId, pool);
+        await cmd.broadcast(`Admin ${sdk.formatPlayer(cmd.serverId, cmd.login)} shuffled the map pool (${pool.length} maps).`);
       },
     });
   },

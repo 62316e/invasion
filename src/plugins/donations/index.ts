@@ -122,7 +122,7 @@ export const donationsPlugin = definePlugin({
         const summary = top
           .map((d) => {
             const nick = profiles.get(d.playerLogin)?.nickname ?? d.playerLogin;
-            return `${t.chat.recordDedi}#${d.rank} $fff${nick}$z$s ${t.chat.muted}(${t.chat.text}${d.totalAmount} P${t.chat.muted})`;
+            return `${t.chat.recordDedi}#${d.rank} ${t.chat.text}${nick}$z$s ${t.chat.muted}(${t.chat.text}${d.totalAmount} P${t.chat.muted})`;
           })
           .join(` ${t.chat.muted}| `);
         await cmd.reply(`${t.chat.recordDedi}Top Donators${t.chat.text}: ${summary}`);

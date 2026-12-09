@@ -65,11 +65,31 @@ export interface ServerHandle {
   extendLimit(amount?: number): Promise<ExtendLimitResult>;
   chooseNextMap(fileName: string): Promise<void>;
   addMapFromBytes(relativePath: string, bytes: Uint8Array): Promise<(DedicatedMapInfo & { copperPrice: number }) | null>;
+  removeMap(fileName: string, eraseFile?: boolean): Promise<boolean>;
+  saveMatchSettings(): Promise<boolean>;
   kickPlayer(login: string, reason?: string): Promise<void>;
   banPlayer(login: string, reason?: string): Promise<void>;
+  unbanPlayer(login: string): Promise<void>;
+  blacklistPlayer(login: string): Promise<void>;
+  unblacklistPlayer(login: string): Promise<void>;
+  addGuest(login: string): Promise<void>;
+  removeGuest(login: string): Promise<void>;
+  saveBlackList(): Promise<boolean>;
+  saveGuestList(): Promise<boolean>;
+  getBanList(): Promise<string[]>;
+  getBlackList(): Promise<string[]>;
+  getGuestList(): Promise<string[]>;
+  getIgnoreList(): Promise<string[]>;
+  cleanBanList(): Promise<void>;
+  cleanBlackList(): Promise<void>;
   mutePlayer(login: string): Promise<void>;
   unmutePlayer(login: string): Promise<void>;
   forceSpectator(login: string, mode?: 0 | 1 | 2): Promise<void>;
+  endRound(): Promise<void>;
+  endWarmUp(): Promise<void>;
+  setPause(paused: boolean): Promise<void>;
+  getServerPlanets(): Promise<number>;
+  payPlanets(login: string, amount: number, label: string): Promise<number>;
   sendBill(fromLogin: string, amount: number, label: string, destinationLogin?: string): Promise<number>;
   getValidationReplay(login: string): Promise<Uint8Array>;
   getBestGhostReplay(login: string): Promise<Uint8Array>;
@@ -154,7 +174,7 @@ export interface SdkHudApi {
   renderServer(server: ServerHandle, force?: boolean): Promise<void>;
   openWindow(server: ServerHandle, login: string, name: string, node: ManiaLinkNode): Promise<void>;
   closeWindow(server: ServerHandle, login: string): Promise<void>;
-  getAssetsBaseUrl(): string | undefined;
+  getAssetsBaseUrl(serverId?: string): string | undefined;
 }
 
 export interface SdkServicesRegistry {
@@ -165,6 +185,13 @@ export interface SdkServicesRegistry {
 export interface ServerStatusExtension {
   readonly dedimaniaOpen?: boolean;
   readonly dedimaniaPending?: number;
+}
+
+export interface PluginErrorNotifyOptions {
+  readonly level?: "warn" | "error";
+  readonly adminsOnly?: boolean;
+  readonly cooldownMs?: number;
+  readonly error?: unknown;
 }
 
 export interface PluginSdk {
@@ -189,6 +216,12 @@ export interface PluginSdk {
   formatPlayer(serverId: string, login: string, resetColor?: string): string;
   formatMap(name: string, resetColor?: string): string;
   hasPermission(serverId: string, login: string, permission: string): boolean;
+  reportPluginError(
+    serverId: string,
+    pluginName: string,
+    message: string,
+    options?: PluginErrorNotifyOptions
+  ): Promise<void>;
   registerStatusContributor(fn: (serverId: string) => ServerStatusExtension): void;
 }
 

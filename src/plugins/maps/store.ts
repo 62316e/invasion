@@ -1,8 +1,8 @@
 import type { DatabaseHandle, ModuleMigration } from "../../contracts/index.ts";
-import type { JukeboxEntry, MapRecord, MapStore } from "../../sdk/index.ts";
+import type { JukeboxEntry, MapHistoryEntry, MapRecord, MapStore } from "../../sdk/index.ts";
 import { parseGbxHeader } from "./gbx-header.ts";
 
-export const OWNED_TABLES = ["maps"] as const;
+export const OWNED_TABLES = ["maps", "map_history", "jukebox_queue"] as const;
 
 const MAPS_MIGRATIONS: readonly ModuleMigration[] = [
   {
@@ -31,6 +31,32 @@ const MAPS_MIGRATIONS: readonly ModuleMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_maps_added_at ON maps (added_at DESC)`,
     ],
   },
+  {
+    version: 2,
+    sql: [
+      `CREATE TABLE IF NOT EXISTS map_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        server_id TEXT NOT NULL,
+        map_uid TEXT NOT NULL,
+        map_name TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        played_at INTEGER NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_map_history_server ON map_history (server_id, id DESC)`,
+      `CREATE TABLE IF NOT EXISTS jukebox_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        server_id TEXT NOT NULL,
+        map_uid TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        map_name TEXT NOT NULL,
+        requested_by TEXT NOT NULL,
+        queued_at INTEGER NOT NULL,
+        priority INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (server_id, map_uid)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_jukebox_queue_server ON jukebox_queue (server_id, priority DESC, id ASC)`,
+    ],
+  },
 ];
 
 interface MapRow extends Record<string, unknown> {
@@ -50,6 +76,26 @@ interface MapRow extends Record<string, unknown> {
   nb_laps: number;
   nb_checkpoints: number;
   added_at: number;
+}
+
+interface JukeboxRow extends Record<string, unknown> {
+  id: number;
+  server_id: string;
+  map_uid: string;
+  file_name: string;
+  map_name: string;
+  requested_by: string;
+  queued_at: number;
+  priority: number;
+}
+
+interface HistoryRow extends Record<string, unknown> {
+  id: number;
+  server_id: string;
+  map_uid: string;
+  map_name: string;
+  file_name: string;
+  played_at: number;
 }
 
 function toRecord(row: MapRow): MapRecord {
@@ -73,20 +119,31 @@ function toRecord(row: MapRow): MapRecord {
   };
 }
 
+function toJukebox(row: JukeboxRow): JukeboxEntry {
+  return {
+    mapUid: row.map_uid,
+    fileName: row.file_name,
+    mapName: row.map_name,
+    requestedBy: row.requested_by,
+    queuedAt: row.queued_at,
+  };
+}
+
+function toHistory(row: HistoryRow): MapHistoryEntry {
+  return {
+    id: row.id,
+    serverId: row.server_id,
+    mapUid: row.map_uid,
+    mapName: row.map_name,
+    fileName: row.file_name,
+    playedAt: row.played_at,
+  };
+}
+
 export function createMapStore(db: DatabaseHandle): MapStore {
   db.runMigrations("maps", MAPS_MIGRATIONS);
 
   const poolsByServer = new Map<string, string[]>();
-  const jukeboxByServer = new Map<string, JukeboxEntry[]>();
-
-  const getQueue = (serverId: string): JukeboxEntry[] => {
-    let queue = jukeboxByServer.get(serverId);
-    if (!queue) {
-      queue = [];
-      jukeboxByServer.set(serverId, queue);
-    }
-    return queue;
-  };
 
   const getByUidsInternal = (uids: readonly string[]): Map<string, MapRecord> => {
     const result = new Map<string, MapRecord>();
@@ -192,6 +249,17 @@ export function createMapStore(db: DatabaseHandle): MapStore {
       poolsByServer.set(serverId, [...uids]);
     },
 
+    removeFromServerPool(serverId, uid): void {
+      const existing = poolsByServer.get(serverId);
+      if (existing) {
+        poolsByServer.set(
+          serverId,
+          existing.filter((item) => item !== uid)
+        );
+      }
+      db.execute("DELETE FROM jukebox_queue WHERE server_id = ? AND map_uid = ?", [serverId, uid]);
+    },
+
     getServerPool(serverId): MapRecord[] {
       const uids = poolsByServer.get(serverId) ?? [];
       if (uids.length === 0) {
@@ -209,43 +277,122 @@ export function createMapStore(db: DatabaseHandle): MapStore {
     },
 
     enqueueJukebox(serverId, entry, now): boolean {
-      const queue = getQueue(serverId);
-      if (queue.some((item) => item.mapUid === entry.mapUid)) {
+      const existing = db.queryOne<{ id: number }>(
+        "SELECT id FROM jukebox_queue WHERE server_id = ? AND map_uid = ?",
+        [serverId, entry.mapUid]
+      );
+      if (existing) {
         return false;
       }
-      queue.push({
-        ...entry,
-        queuedAt: now ?? Math.floor(Date.now() / 1000),
-      });
+      db.execute(
+        `INSERT INTO jukebox_queue (server_id, map_uid, file_name, map_name, requested_by, queued_at, priority)
+         VALUES (?, ?, ?, ?, ?, ?, 0)`,
+        [serverId, entry.mapUid, entry.fileName, entry.mapName, entry.requestedBy, now ?? Math.floor(Date.now() / 1000)]
+      );
+      return true;
+    },
+
+    prependJukebox(serverId, entry, now): boolean {
+      const maxRow = db.queryOne<{ max_p: number | null }>(
+        "SELECT MAX(priority) AS max_p FROM jukebox_queue WHERE server_id = ?",
+        [serverId]
+      );
+      const nextPriority = (maxRow?.max_p ?? 0) + 1;
+      db.execute("DELETE FROM jukebox_queue WHERE server_id = ? AND map_uid = ?", [serverId, entry.mapUid]);
+      db.execute(
+        `INSERT INTO jukebox_queue (server_id, map_uid, file_name, map_name, requested_by, queued_at, priority)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          serverId,
+          entry.mapUid,
+          entry.fileName,
+          entry.mapName,
+          entry.requestedBy,
+          now ?? Math.floor(Date.now() / 1000),
+          nextPriority,
+        ]
+      );
       return true;
     },
 
     dequeueJukebox(serverId): JukeboxEntry | null {
-      const queue = getQueue(serverId);
-      return queue.shift() ?? null;
+      const row = db.queryOne<JukeboxRow>(
+        "SELECT * FROM jukebox_queue WHERE server_id = ? ORDER BY priority DESC, id ASC LIMIT 1",
+        [serverId]
+      );
+      if (!row) {
+        return null;
+      }
+      db.execute("DELETE FROM jukebox_queue WHERE id = ?", [row.id]);
+      return toJukebox(row);
     },
 
     peekJukebox(serverId): JukeboxEntry | null {
-      const queue = getQueue(serverId);
-      return queue[0] ?? null;
+      const row = db.queryOne<JukeboxRow>(
+        "SELECT * FROM jukebox_queue WHERE server_id = ? ORDER BY priority DESC, id ASC LIMIT 1",
+        [serverId]
+      );
+      return row ? toJukebox(row) : null;
     },
 
     removeFromJukebox(serverId, requestedBy): JukeboxEntry | null {
-      const queue = getQueue(serverId);
-      const idx = queue.findIndex((item) => item.requestedBy === requestedBy);
-      if (idx === -1) {
+      const row = db.queryOne<JukeboxRow>(
+        "SELECT * FROM jukebox_queue WHERE server_id = ? AND requested_by = ? ORDER BY id DESC LIMIT 1",
+        [serverId, requestedBy]
+      );
+      if (!row) {
         return null;
       }
-      const removed = queue.splice(idx, 1);
-      return removed[0] ?? null;
+      db.execute("DELETE FROM jukebox_queue WHERE id = ?", [row.id]);
+      return toJukebox(row);
     },
 
     clearJukebox(serverId): void {
-      getQueue(serverId).length = 0;
+      db.execute("DELETE FROM jukebox_queue WHERE server_id = ?", [serverId]);
     },
 
     getJukebox(serverId): JukeboxEntry[] {
-      return [...getQueue(serverId)];
+      const rows = db.query<JukeboxRow>(
+        "SELECT * FROM jukebox_queue WHERE server_id = ? ORDER BY priority DESC, id ASC",
+        [serverId]
+      );
+      return rows.map(toJukebox);
+    },
+
+    getPlayerJukeboxCount(serverId, requestedBy): number {
+      const row = db.queryOne<{ cnt: number }>(
+        "SELECT COUNT(*) AS cnt FROM jukebox_queue WHERE server_id = ? AND requested_by = ?",
+        [serverId, requestedBy]
+      );
+      return row?.cnt ?? 0;
+    },
+
+    recordHistory(serverId, entry, now): void {
+      const latest = db.queryOne<HistoryRow>(
+        "SELECT * FROM map_history WHERE server_id = ? ORDER BY id DESC LIMIT 1",
+        [serverId]
+      );
+      if (latest && latest.map_uid === entry.mapUid) {
+        return;
+      }
+      db.execute(
+        "INSERT INTO map_history (server_id, map_uid, map_name, file_name, played_at) VALUES (?, ?, ?, ?, ?)",
+        [serverId, entry.mapUid, entry.mapName, entry.fileName, now ?? Math.floor(Date.now() / 1000)]
+      );
+      db.execute(
+        `DELETE FROM map_history WHERE server_id = ? AND id NOT IN (
+           SELECT id FROM map_history WHERE server_id = ? ORDER BY id DESC LIMIT 100
+         )`,
+        [serverId, serverId]
+      );
+    },
+
+    getHistory(serverId, limit = 15): MapHistoryEntry[] {
+      const rows = db.query<HistoryRow>(
+        "SELECT * FROM map_history WHERE server_id = ? ORDER BY id DESC LIMIT ?",
+        [serverId, Math.max(1, Math.floor(limit))]
+      );
+      return rows.map(toHistory);
     },
 
     parseGbxHeader,

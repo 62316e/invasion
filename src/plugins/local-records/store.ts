@@ -6,6 +6,7 @@ import type {
   RecordSubmitInput,
   RecordSubmitResult,
   ServerRankEntry,
+  TopSumEntry,
 } from "../../sdk/index.ts";
 
 export const OWNED_TABLES = ["local_records"] as const;
@@ -281,6 +282,69 @@ export function createLocalRecordStore(db: DatabaseHandle): LocalRecordStore {
         averageRank: entry.averageRank,
         rankSum: entry.rankSum,
       }));
+    },
+
+    getTopSums(mapLaps, limit = 15, scoreType = "time"): TopSumEntry[] {
+      if (mapLaps.size === 0) {
+        return [];
+      }
+      const byLaps = new Map<number, string[]>();
+      for (const [uid, laps] of mapLaps) {
+        const list = byLaps.get(laps) ?? [];
+        list.push(uid);
+        byLaps.set(laps, list);
+      }
+      const params: SqlParam[] = [scoreType];
+      const filters: string[] = [];
+      for (const [laps, uids] of byLaps) {
+        const placeholders = uids.map(() => "?").join(", ");
+        filters.push(`(nb_laps = ? AND map_uid IN (${placeholders}))`);
+        params.push(laps, ...uids);
+      }
+      interface TopSumRow extends Record<string, unknown> {
+        player_login: string;
+        firsts: number;
+        seconds: number;
+        thirds: number;
+        total: number;
+      }
+      const rows = db.query<TopSumRow>(
+        `WITH ranked AS (
+          SELECT
+            map_uid,
+            player_login,
+            ROW_NUMBER() OVER (PARTITION BY map_uid ORDER BY ${orderClause(scoreType)}) AS pos
+          FROM local_records
+          WHERE score_type = ? AND (${filters.join(" OR ")})
+        )
+        SELECT
+          player_login,
+          SUM(CASE WHEN pos = 1 THEN 1 ELSE 0 END) AS firsts,
+          SUM(CASE WHEN pos = 2 THEN 1 ELSE 0 END) AS seconds,
+          SUM(CASE WHEN pos = 3 THEN 1 ELSE 0 END) AS thirds,
+          COUNT(*) AS total
+        FROM ranked
+        GROUP BY player_login
+        ORDER BY firsts DESC, seconds DESC, thirds DESC, total DESC, player_login ASC
+        LIMIT ?`,
+        [...params, Math.max(1, Math.floor(limit))]
+      );
+      return rows.map((row, idx) => ({
+        rank: idx + 1,
+        playerLogin: row.player_login,
+        firsts: row.firsts,
+        seconds: row.seconds,
+        thirds: row.thirds,
+        total: row.total,
+      }));
+    },
+
+    hasAnyRecord(mapUid, playerLogin): boolean {
+      const row = db.queryOne<{ hit: number }>(
+        "SELECT 1 AS hit FROM local_records WHERE map_uid = ? AND player_login = ? LIMIT 1",
+        [mapUid, playerLogin]
+      );
+      return row !== null;
     },
   };
 }

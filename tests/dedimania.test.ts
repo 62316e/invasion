@@ -239,7 +239,7 @@ describe("dedimania module", () => {
     }
 
     const html = `<table>
-      <tr class="tabl1"><td>Map A</td><td class="c">1</td><td>0:28.000</td></tr>
+      <tr class="tabl1"><td><a href="?do=stat&Uid=uid_alpha_1234567890">Map A</a></td><td class="c">1</td><td>0:28.000</td></tr>
       <tr class="tabl2"><td>Map B</td><td class="c">3</td><td>0:31.000</td></tr>
       <tr class="tabl1"><td>Map C</td><td class="c">9</td><td>0:45.000</td></tr>
       <tr class="tabl2"><td>Map D</td><td class="c">15</td><td>0:50.000</td></tr>
@@ -251,6 +251,7 @@ describe("dedimania module", () => {
       wrCount: 1,
       top3Count: 2,
       top10Count: 3,
+      mapUids: ["uid_alpha_1234567890"],
     });
   });
 });

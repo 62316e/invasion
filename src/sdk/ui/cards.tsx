@@ -52,7 +52,7 @@ export function renderRecordsCard(view: RecordsWidgetView): ManiaLinkNode {
             size={`${width - 4} 4`}
             halign="center"
             valign="center2"
-            text={`${theme.chat.muted}No records yet`}
+            text={`${theme.chat.muted}${view.emptyText ?? "No records yet"}`}
             textsize={1.1}
           />
         ) : (

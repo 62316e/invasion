@@ -1,0 +1,200 @@
+import type { ManiaLinkNode, WidgetPlacement } from "../../contracts/index.ts";
+import { ActionButton, MovableFrame, RoundedCard, RoundedHeader } from "../../sdk/index.ts";
+
+export interface ActiveVoteWidgetView {
+  readonly kind: "skip" | "restart" | "extend" | "custom";
+  readonly label: string;
+  readonly startedByName: string;
+  readonly yesCount: number;
+  readonly noCount: number;
+  readonly requiredYes: number;
+  readonly eligibleVoters: number;
+  readonly remainingSec: number;
+  readonly playerChoice: "yes" | "no" | null;
+  readonly canManage: boolean;
+  readonly yesAction: string;
+  readonly noAction: string;
+  readonly passAction: string;
+  readonly cancelAction: string;
+  readonly placement: WidgetPlacement;
+}
+
+function buildVoteScript(remainingSec: number, yesAction: string, noAction: string): string {
+  const sec = Math.max(0, Math.floor(remainingSec));
+  return `
+#RequireContext CTmMlScriptIngame
+
+main() {
+  declare CMlLabel TimerLabel <=> (Page.GetFirstChild("vote_timer") as CMlLabel);
+  declare Integer StartMs = Now;
+  declare Integer DurationMs = ${sec * 1000};
+  declare Integer LastSec = -1;
+
+  while (True) {
+    yield;
+    foreach (Event in PendingEvents) {
+      if (Event.Type == CMlScriptEvent::Type::KeyPress) {
+        if (Event.KeyName == "F1") {
+          TriggerPageAction("${yesAction}");
+        } else if (Event.KeyName == "F2") {
+          TriggerPageAction("${noAction}");
+        }
+      }
+    }
+    if (TimerLabel != Null) {
+      declare Integer LeftMs = DurationMs - (Now - StartMs);
+      if (LeftMs < 0) LeftMs = 0;
+      declare Integer LeftSec = (LeftMs + 999) / 1000;
+      if (LeftSec != LastSec) {
+        LastSec = LeftSec;
+        TimerLabel.Value = LeftSec ^ "s";
+      }
+    }
+  }
+}
+`;
+}
+
+export function renderActiveVoteWidget(view: ActiveVoteWidgetView): ManiaLinkNode {
+  const { width, height, theme, assetsBaseUrl } = view.placement;
+  const pad = 2.0;
+  const innerW = width - pad * 2;
+  const headerHex =
+    view.kind === "skip"
+      ? theme.hex.voteSkip
+      : view.kind === "restart"
+        ? theme.hex.voteRes
+        : view.kind === "extend"
+          ? theme.hex.info
+          : theme.hex.warning;
+
+  const totalVotes = Math.max(1, view.eligibleVoters);
+  const yesRatio = Math.min(1, view.yesCount / totalVotes);
+  const noRatio = Math.min(1 - yesRatio, view.noCount / totalVotes);
+  const yesBarW = view.yesCount > 0 ? Math.max(1.0, innerW * yesRatio) : 0;
+  const noBarW = view.noCount > 0 ? Math.max(1.0, innerW * noRatio) : 0;
+
+  const gap = 1.6;
+  const adminW = view.canManage ? 13.5 : 0;
+  const voteBtnArea = view.canManage ? innerW - adminW * 2 - gap * 2 : innerW;
+  const voteBtnW = (voteBtnArea - gap) / 2;
+
+  return (
+    <MovableFrame placement={view.placement} hasCustomScript>
+      <RoundedCard width={width} height={height} theme={theme} assetsBaseUrl={assetsBaseUrl} glow={false}>
+        <RoundedHeader
+          width={width}
+          height={5.6}
+          title={`VOTE: ${view.label}`}
+          titleColorHex={headerHex}
+          icon="award"
+          theme={theme}
+          assetsBaseUrl={assetsBaseUrl}
+        />
+        <label
+          pos={`${pad} -8.0`}
+          z-index={2}
+          size={`${innerW - 10} 3.2`}
+          valign="center2"
+          text={`${theme.chat.muted}by ${theme.chat.text}${view.startedByName}$z$s  ${theme.chat.success}${view.yesCount} YES ${theme.chat.muted}/ ${theme.chat.error}${view.noCount} NO ${theme.chat.muted}(need ${view.requiredYes})`}
+          textsize={0.95}
+          textfont="RajdhaniMono"
+        />
+        <label
+          id="vote_timer"
+          pos={`${width - pad} -8.0`}
+          z-index={2}
+          size="9 3.2"
+          halign="right"
+          valign="center2"
+          text={`${view.remainingSec}s`}
+          textcolor={theme.hex.accent}
+          textsize={1.0}
+          textfont="RajdhaniMono"
+          textemboss={1}
+        />
+        <quad
+          pos={`${pad} -10.4`}
+          z-index={1}
+          size={`${innerW} 1.4`}
+          bgcolor={`${theme.hex.muted}33`}
+        />
+        {yesBarW > 0 ? (
+          <quad
+            pos={`${pad} -10.4`}
+            z-index={2}
+            size={`${yesBarW} 1.4`}
+            bgcolor={`${theme.hex.success}ee`}
+          />
+        ) : null}
+        {noBarW > 0 ? (
+          <quad
+            pos={`${pad + innerW - noBarW} -10.4`}
+            z-index={2}
+            size={`${noBarW} 1.4`}
+            bgcolor={`${theme.hex.error}ee`}
+          />
+        ) : null}
+        <ActionButton
+          posX={pad}
+          posY={-12.6}
+          width={voteBtnW}
+          height={4.6}
+          label="YES (F1)"
+          labelColorHex={view.playerChoice === "no" ? theme.hex.muted : theme.hex.success}
+          icon={view.playerChoice === "yes" ? "thumbs-up-filled" : "thumbs-up"}
+          iconColorHex={view.playerChoice === "no" ? theme.hex.muted : theme.hex.success}
+          theme={theme}
+          assetsBaseUrl={assetsBaseUrl}
+          action={view.yesAction}
+          active={view.playerChoice === "yes"}
+          textSize={0.95}
+        />
+        <ActionButton
+          posX={pad + voteBtnW + gap}
+          posY={-12.6}
+          width={voteBtnW}
+          height={4.6}
+          label="NO (F2)"
+          labelColorHex={view.playerChoice === "yes" ? theme.hex.muted : theme.hex.error}
+          icon={view.playerChoice === "no" ? "thumbs-down-filled" : "thumbs-down"}
+          iconColorHex={view.playerChoice === "yes" ? theme.hex.muted : theme.hex.error}
+          theme={theme}
+          assetsBaseUrl={assetsBaseUrl}
+          action={view.noAction}
+          active={view.playerChoice === "no"}
+          textSize={0.95}
+        />
+        {view.canManage ? (
+          <>
+            <ActionButton
+              posX={pad + voteBtnArea + gap}
+              posY={-12.6}
+              width={adminW}
+              height={4.6}
+              label="PASS"
+              labelColorHex={theme.hex.success}
+              theme={theme}
+              assetsBaseUrl={assetsBaseUrl}
+              action={view.passAction}
+              textSize={0.9}
+            />
+            <ActionButton
+              posX={pad + voteBtnArea + gap * 2 + adminW}
+              posY={-12.6}
+              width={adminW}
+              height={4.6}
+              label="STOP"
+              labelColorHex={theme.hex.error}
+              theme={theme}
+              assetsBaseUrl={assetsBaseUrl}
+              action={view.cancelAction}
+              textSize={0.9}
+            />
+          </>
+        ) : null}
+      </RoundedCard>
+      {view.placement.moveMode ? null : <script>{buildVoteScript(view.remainingSec, view.yesAction, view.noAction)}</script>}
+    </MovableFrame>
+  );
+}

@@ -217,7 +217,7 @@ export const localRecordsPlugin = definePlugin({
         const summary = records
           .map((r) => {
             const rawNick = profiles.get(r.playerLogin)?.nickname ?? r.playerLogin;
-            return `${t.chat.recordLocal}#${r.rank} $fff${rawNick}$z$s ${t.chat.muted}(${t.chat.text}${formatRaceTime(r.score)}${t.chat.muted})`;
+            return `${t.chat.recordLocal}#${r.rank} ${t.chat.text}${rawNick}$z$s ${t.chat.muted}(${t.chat.text}${formatRaceTime(r.score)}${t.chat.muted})`;
           })
           .join(` ${t.chat.muted}| `);
         await cmd.reply(`${t.chat.recordLocal}Local Records${t.chat.text}: ${summary}`);
@@ -272,10 +272,154 @@ export const localRecordsPlugin = definePlugin({
         const summary = ranks
           .map((entry) => {
             const rawNick = profiles.get(entry.playerLogin)?.nickname ?? entry.playerLogin;
-            return `${t.chat.accent}#${entry.rank} $fff${rawNick}$z$s ${t.chat.muted}(avg ${entry.averageRank})`;
+            return `${t.chat.accent}#${entry.rank} ${t.chat.text}${rawNick}$z$s ${t.chat.muted}(avg ${entry.averageRank})`;
           })
           .join(` ${t.chat.muted}| `);
         await cmd.reply(`${t.chat.primary}Top Ranks${t.chat.text}: ${summary}`);
+      },
+    });
+
+    const buildPoolMapLaps = (serverId: string): Map<string, number> => {
+      const maps = sdk.services.get<MapStore>("maps");
+      const pool = maps?.getServerPool(serverId) ?? [];
+      const mapLaps = new Map<string, number>();
+      for (const m of pool) {
+        mapLaps.set(m.uid, m.lapRace ? Math.max(1, m.nbLaps) : 0);
+      }
+      return mapLaps;
+    };
+
+    const formatSignedDelta = (diffMs: number, posColor: string, negColor: string): string => {
+      const sign = diffMs < 0 ? "-" : "+";
+      const color = diffMs <= 0 ? negColor : posColor;
+      return `${color}${sign}${formatRaceTime(Math.abs(diffMs))}`;
+    };
+
+    sdk.chat.register({
+      name: "rank",
+      summary: "Show your server ranking across this server's map pool",
+      async execute(cmd) {
+        const t = sdk.getTheme(cmd.serverId);
+        const mapLaps = buildPoolMapLaps(cmd.serverId);
+        if (mapLaps.size === 0) {
+          await cmd.reply(`${t.chat.muted}No maps loaded.`);
+          return;
+        }
+        const all = localRecords.getServerRankings(mapLaps, 10000);
+        const mine = all.find((r) => r.playerLogin === cmd.login);
+        if (!mine) {
+          await cmd.reply(`${t.chat.muted}You are not ranked yet — set a local record first!`);
+          return;
+        }
+        await cmd.reply(
+          `Your server rank: ${t.chat.primary}#${mine.rank}${t.chat.muted}/${all.length} ${t.chat.text}(avg ${t.chat.accent}${mine.averageRank}${t.chat.text}, ${mine.recordCount}/${mapLaps.size} maps)`
+        );
+      },
+    });
+
+    sdk.chat.register({
+      name: "nextrank",
+      summary: "Show the player immediately ahead of you in server rankings",
+      async execute(cmd) {
+        const t = sdk.getTheme(cmd.serverId);
+        const mapLaps = buildPoolMapLaps(cmd.serverId);
+        if (mapLaps.size === 0) {
+          await cmd.reply(`${t.chat.muted}No maps loaded.`);
+          return;
+        }
+        const all = localRecords.getServerRankings(mapLaps, 10000);
+        const myIdx = all.findIndex((r) => r.playerLogin === cmd.login);
+        if (myIdx === -1) {
+          await cmd.reply(`${t.chat.muted}You are not ranked yet — set a local record first!`);
+          return;
+        }
+        if (myIdx === 0) {
+          await cmd.reply(`${t.chat.success}You are #1 on this server!`);
+          return;
+        }
+        const mine = all[myIdx]!;
+        const ahead = all[myIdx - 1]!;
+        const aheadLabel = sdk.formatPlayer(cmd.serverId, ahead.playerLogin, t.chat.text);
+        const gap = Math.max(0, Math.round((mine.averageRank - ahead.averageRank) * 100) / 100);
+        await cmd.reply(
+          `Next rank: ${t.chat.accent}#${ahead.rank} ${aheadLabel} ${t.chat.muted}(avg ${ahead.averageRank}, gap ${gap})`
+        );
+      },
+    });
+
+    sdk.chat.register({
+      name: "topsums",
+      summary: "Show players with the most #1/#2/#3 local records",
+      async execute(cmd) {
+        const t = sdk.getTheme(cmd.serverId);
+        const mapLaps = buildPoolMapLaps(cmd.serverId);
+        const sums = localRecords.getTopSums?.(mapLaps, 10) ?? [];
+        if (sums.length === 0) {
+          await cmd.reply(`${t.chat.muted}No local records yet.`);
+          return;
+        }
+        const profiles = sdk.players.getByLogins(sums.map((s) => s.playerLogin));
+        const list = sums
+          .map((s) => {
+            const nick = profiles.get(s.playerLogin)?.nickname ?? s.playerLogin;
+            return `${t.chat.accent}#${s.rank} ${t.chat.text}${nick}$z$s ${t.chat.muted}(${t.chat.recordDedi}${s.firsts}${t.chat.muted}/${s.seconds}/${s.thirds})`;
+          })
+          .join(` ${t.chat.muted}| `);
+        await cmd.reply(`${t.chat.primary}Top Sums (#1/#2/#3)${t.chat.text}: ${list}`);
+      },
+    });
+
+    sdk.chat.register({
+      name: "cps",
+      aliases: ["localcps"],
+      summary: "Show local checkpoint times or diff against a target rank (/cps [rank])",
+      async execute(cmd) {
+        const t = sdk.getTheme(cmd.serverId);
+        const server = sdk.servers.get(cmd.serverId);
+        const map = server?.snapshot().currentMap;
+        if (!server || !map) return;
+        const laps = mapLapCount(map);
+        const targetRank = Math.max(1, Number.parseInt(cmd.args[0] ?? "1", 10) || 1);
+        const all = localRecords.getMapRecords(map.uid, laps, Math.max(targetRank, 10));
+        const target = all[targetRank - 1];
+        if (!target || target.checkpoints.length === 0) {
+          await cmd.reply(`${t.chat.muted}No local checkpoint data for rank #${targetRank}.`);
+          return;
+        }
+        const mine = localRecords.getPlayerRecord(map.uid, cmd.login, laps);
+        const parts = target.checkpoints.slice(0, 12).map((cp, idx) => {
+          const myCp = mine?.checkpoints[idx];
+          if (myCp !== undefined && mine?.playerLogin !== target.playerLogin) {
+            return `${t.chat.muted}CP${idx + 1}:${formatSignedDelta(myCp - cp, t.chat.error, t.chat.success)}`;
+          }
+          return `${t.chat.muted}CP${idx + 1}:${t.chat.text}${formatRaceTime(cp)}`;
+        });
+        await cmd.reply(`${t.chat.recordLocal}Local #${target.rank} CPs${t.chat.text}: ${parts.join(" ")}`);
+      },
+    });
+
+    sdk.chat.register({
+      name: "seccps",
+      aliases: ["sectors"],
+      summary: "Show local sector-by-sector times (/seccps [rank])",
+      async execute(cmd) {
+        const t = sdk.getTheme(cmd.serverId);
+        const server = sdk.servers.get(cmd.serverId);
+        const map = server?.snapshot().currentMap;
+        if (!server || !map) return;
+        const laps = mapLapCount(map);
+        const targetRank = Math.max(1, Number.parseInt(cmd.args[0] ?? "1", 10) || 1);
+        const all = localRecords.getMapRecords(map.uid, laps, Math.max(targetRank, 10));
+        const target = all[targetRank - 1];
+        if (!target || target.checkpoints.length === 0) {
+          await cmd.reply(`${t.chat.muted}No sector data for rank #${targetRank}.`);
+          return;
+        }
+        const sectors = target.checkpoints.slice(0, 12).map((cp, idx) => {
+          const prev = idx === 0 ? 0 : (target.checkpoints[idx - 1] ?? 0);
+          return `${t.chat.muted}S${idx + 1}:${t.chat.text}${formatRaceTime(Math.max(0, cp - prev))}`;
+        });
+        await cmd.reply(`${t.chat.recordLocal}Local #${target.rank} Sectors${t.chat.text}: ${sectors.join(" ")}`);
       },
     });
   },

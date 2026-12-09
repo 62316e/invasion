@@ -9,16 +9,48 @@ import {
   type VoteManager,
 } from "../../sdk/index.ts";
 import {
+  renderAdminGroupDetailWindow,
+  renderAdminGroupsWindow,
   renderAdminPanelWindow,
   renderMenuBarWidget,
+  renderModListsWindow,
   renderPlayersWindow,
   renderStatsWindow,
   type MenuBarItem,
 } from "./windows.tsx";
 
-export { renderAdminPanelWindow, renderMenuBarWidget, renderPlayersWindow, renderStatsWindow } from "./windows.tsx";
+export {
+  renderAdminGroupDetailWindow,
+  renderAdminGroupsWindow,
+  renderAdminPanelWindow,
+  renderMenuBarWidget,
+  renderModListsWindow,
+  renderPlayersWindow,
+  renderStatsWindow,
+} from "./windows.tsx";
 
 const PAGE_SIZE = 13;
+const MANAGEABLE_PERMISSIONS: readonly string[] = [
+  PERMISSIONS.ALL,
+  PERMISSIONS.ADMIN_MANAGE,
+  PERMISSIONS.MAP_SKIP,
+  PERMISSIONS.MAP_RESTART,
+  PERMISSIONS.MAP_EXTEND,
+  PERMISSIONS.MAP_JUKEBOX,
+  PERMISSIONS.MAP_ADD_MX,
+  PERMISSIONS.MAP_REMOVE,
+  PERMISSIONS.PLAYER_KICK,
+  PERMISSIONS.PLAYER_BAN,
+  PERMISSIONS.PLAYER_BLACKLIST,
+  PERMISSIONS.PLAYER_WARN,
+  PERMISSIONS.PLAYER_MUTE,
+  PERMISSIONS.PLAYER_FORCE_SPEC,
+  PERMISSIONS.VOTE_MANAGE,
+  PERMISSIONS.RECORDS_DELETE,
+  PERMISSIONS.SETTINGS_EDIT,
+  PERMISSIONS.SERVER_CONTROL,
+  PERMISSIONS.CHAT_ADMIN,
+];
 
 export const menuPlugin = definePlugin({
   name: "menu",
@@ -36,7 +68,12 @@ export const menuPlugin = definePlugin({
       return sdk.hasPermission(serverId, login, perm);
     };
 
-    const openPlayersWindow = async (server: ServerHandle, login: string, page = 1): Promise<void> => {
+    const openPlayersWindow = async (
+      server: ServerHandle,
+      login: string,
+      page = 1,
+      fromAdmin = false
+    ): Promise<void> => {
       const online = sdk.players.getOnline(server.id);
       const totalPages = Math.max(1, Math.ceil(online.length / PAGE_SIZE));
       const currentPage = Math.max(1, Math.min(totalPages, page));
@@ -44,7 +81,9 @@ export const menuPlugin = definePlugin({
 
       const allowSpec = canAdmin(server.id, login, PERMISSIONS.PLAYER_FORCE_SPEC);
       const allowMute = canAdmin(server.id, login, PERMISSIONS.PLAYER_MUTE);
+      const allowWarn = canAdmin(server.id, login, PERMISSIONS.PLAYER_WARN);
       const allowKick = canAdmin(server.id, login, PERMISSIONS.PLAYER_KICK);
+      const allowBan = canAdmin(server.id, login, PERMISSIONS.PLAYER_BAN);
 
       const rows = online.slice(start, start + PAGE_SIZE).map((p, idx) => ({
         index: start + idx + 1,
@@ -53,7 +92,9 @@ export const menuPlugin = definePlugin({
         isSpectator: p.isSpectator,
         specAction: allowSpec ? `inv:menu:spec:${p.login}` : undefined,
         muteAction: allowMute ? `inv:menu:mute:${p.login}` : undefined,
+        warnAction: allowWarn && p.login !== login ? `inv:menu:warn:${p.login}` : undefined,
         kickAction: allowKick && p.login !== login ? `inv:menu:kick:${p.login}` : undefined,
+        banAction: allowBan && p.login !== login ? `inv:menu:ban:${p.login}` : undefined,
       }));
 
       const node = renderPlayersWindow({
@@ -64,11 +105,126 @@ export const menuPlugin = definePlugin({
         page: currentPage,
         totalPages,
         closeAction: "inv:win:close",
+        backAction: fromAdmin && isExplicitAdmin(server.id, login) ? "inv:menu:admin" : undefined,
         prevAction: currentPage > 1 ? `inv:menu:players:${currentPage - 1}` : undefined,
         nextAction: currentPage < totalPages ? `inv:menu:players:${currentPage + 1}` : undefined,
       });
 
       await sdk.hud.openWindow(server, login, "PlayersWindow", node);
+    };
+
+    const openAdminGroupsWindow = async (server: ServerHandle, login: string): Promise<void> => {
+      if (!canAdmin(server.id, login, PERMISSIONS.ADMIN_MANAGE)) {
+        const t = sdk.getTheme(server.id);
+        await server.sendChatToLogin(login, `${t.chat.error}Permission denied (${PERMISSIONS.ADMIN_MANAGE}).`);
+        return;
+      }
+      const all = sdk.adminGroups.listGroups();
+      const node = renderAdminGroupsWindow({
+        title: `Admin Groups & Roles (${all.length})`,
+        theme: sdk.getTheme(server.id),
+        assetsBaseUrl: sdk.hud.getAssetsBaseUrl(),
+        groups: all.map((g) => ({
+          id: g.id,
+          name: g.name,
+          scope: g.scope,
+          memberCount: g.members.length,
+          permissionCount: g.permissions.length,
+          openAction: `inv:menu:grp:open:${g.id}`,
+          deleteAction: `inv:menu:grp:del:${g.id}`,
+        })),
+        createAction: "inv:menu:grp:create",
+        backAction: "inv:menu:admin",
+        closeAction: "inv:win:close",
+      });
+      await sdk.hud.openWindow(server, login, "AdminGroupsWindow", node);
+    };
+
+    const openAdminGroupDetail = async (server: ServerHandle, login: string, groupId: number): Promise<void> => {
+      if (!canAdmin(server.id, login, PERMISSIONS.ADMIN_MANAGE)) {
+        return;
+      }
+      const group = sdk.adminGroups.listGroups().find((g) => g.id === groupId);
+      if (!group) {
+        await openAdminGroupsWindow(server, login);
+        return;
+      }
+      const profiles = sdk.players.getByLogins(group.members);
+      const permSet = new Set(group.permissions);
+      const node = renderAdminGroupDetailWindow({
+        groupName: group.name,
+        scope: group.scope,
+        theme: sdk.getTheme(server.id),
+        assetsBaseUrl: sdk.hud.getAssetsBaseUrl(),
+        members: group.members.map((m) => ({
+          login: m,
+          nickname: profiles.get(m)?.nickname ?? m,
+          removeAction: `inv:menu:grp:rem:${group.id}:${m}`,
+        })),
+        permissions: MANAGEABLE_PERMISSIONS.map((perm) => ({
+          permission: perm,
+          enabled: permSet.has(perm),
+          toggleAction: `inv:menu:grp:perm:${group.id}:${perm}`,
+        })),
+        addMemberAction: `inv:menu:grp:add:${group.id}`,
+        backAction: "inv:menu:groups",
+        deleteAction: `inv:menu:grp:del:${group.id}`,
+        closeAction: "inv:win:close",
+      });
+      await sdk.hud.openWindow(server, login, "AdminGroupDetailWindow", node);
+    };
+
+    const openModListsWindow = async (server: ServerHandle, login: string): Promise<void> => {
+      if (!isExplicitAdmin(server.id, login)) {
+        return;
+      }
+      const t = sdk.getTheme(server.id);
+      const [bans, blacks, ignores] = await Promise.all([
+        server.getBanList(),
+        server.getBlackList(),
+        server.getIgnoreList(),
+      ]);
+      const allowBan = canAdmin(server.id, login, PERMISSIONS.PLAYER_BAN);
+      const allowBlack = canAdmin(server.id, login, PERMISSIONS.PLAYER_BLACKLIST);
+      const allowMute = canAdmin(server.id, login, PERMISSIONS.PLAYER_MUTE);
+
+      const node = renderModListsWindow({
+        title: `Moderation Lists — ${server.snapshot().serverName}`,
+        theme: t,
+        assetsBaseUrl: sdk.hud.getAssetsBaseUrl(),
+        columns: [
+          {
+            title: "BAN LIST",
+            accentHex: t.hex.error,
+            entries: bans.map((l) => ({
+              login: l,
+              removeAction: allowBan ? `inv:menu:unban:${l}` : undefined,
+              removeLabel: "UNBAN",
+            })),
+          },
+          {
+            title: "BLACKLIST",
+            accentHex: t.hex.warning,
+            entries: blacks.map((l) => ({
+              login: l,
+              removeAction: allowBlack ? `inv:menu:unblack:${l}` : undefined,
+              removeLabel: "UNBLK",
+            })),
+          },
+          {
+            title: "MUTED / IGNORED",
+            accentHex: t.hex.info,
+            entries: ignores.map((l) => ({
+              login: l,
+              removeAction: allowMute ? `inv:menu:unmute:${l}` : undefined,
+              removeLabel: "UNMUTE",
+            })),
+          },
+        ],
+        backAction: "inv:menu:admin",
+        closeAction: "inv:win:close",
+      });
+      await sdk.hud.openWindow(server, login, "ModListsWindow", node);
     };
 
     const openAdminPanel = async (server: ServerHandle, login: string): Promise<void> => {
@@ -77,35 +233,41 @@ export const menuPlugin = definePlugin({
       const joinLeave = sdk.settings.getEffective<boolean>(server.id, "chat", "joinLeave", true);
       const moveMode = sdk.hud.store.isMoveMode(server.id, login);
 
+      const buttons = [
+        { label: "PLAYERS (KICK / BAN / MUTE)", colorHex: t.hex.accent, action: "inv:menu:admplayers" },
+        { label: "ADMINS & ROLES", colorHex: t.hex.primary, action: "inv:menu:groups" },
+        { label: "BAN / BLACK / MUTE LISTS", colorHex: t.hex.warning, action: "inv:menu:modlists" },
+        { label: "MAPS & JUKEBOX", colorHex: t.hex.mapAccent, action: "inv:win:maps:1" },
+        { label: "SKIP MAP", colorHex: t.hex.warning, action: "inv:menu:act:skip" },
+        { label: "RESTART MAP", colorHex: t.hex.info, action: "inv:menu:act:res" },
+        { label: "EXTEND +5 MIN", colorHex: t.hex.success, action: "inv:menu:act:extend5" },
+        { label: "PASS / CANCEL VOTE", colorHex: t.hex.success, action: "inv:menu:act:pass" },
+        {
+          label: `AUTOTIME: ${autotime ? "ON" : "OFF"}`,
+          colorHex: autotime ? t.hex.success : t.hex.muted,
+          action: "inv:menu:act:autotime",
+        },
+        {
+          label: `JOIN/LEAVE: ${joinLeave ? "ON" : "OFF"}`,
+          colorHex: joinLeave ? t.hex.success : t.hex.muted,
+          action: "inv:menu:act:joinleave",
+        },
+        {
+          label: moveMode ? "LOCK HUD" : "MOVE HUD",
+          colorHex: t.hex.accent,
+          action: "inv:menu:act:hudtoggle",
+        },
+        { label: "MAP WISHES", colorHex: t.hex.mapAccent, action: "inv:wish:page:1" },
+        { label: "CHAT LOG", colorHex: t.hex.info, action: "inv:chatlog:page:1" },
+        { label: "CANCEL ACTIVE VOTE", colorHex: t.hex.error, action: "inv:menu:act:cancel" },
+      ];
+
       const node = renderAdminPanelWindow({
         title: `Admin Control Panel — ${server.snapshot().serverName}`,
         theme: t,
         assetsBaseUrl: sdk.hud.getAssetsBaseUrl(),
         closeAction: "inv:win:close",
-        buttons: [
-          { label: "SKIP MAP", colorHex: t.hex.warning, action: "inv:menu:act:skip" },
-          { label: "RESTART MAP", colorHex: t.hex.info, action: "inv:menu:act:res" },
-          { label: "EXTEND +5 MIN", colorHex: t.hex.success, action: "inv:menu:act:extend5" },
-          { label: "PASS ACTIVE VOTE", colorHex: t.hex.success, action: "inv:menu:act:pass" },
-          { label: "CANCEL VOTE", colorHex: t.hex.error, action: "inv:menu:act:cancel" },
-          {
-            label: `AUTOTIME: ${autotime ? "ON" : "OFF"}`,
-            colorHex: autotime ? t.hex.success : t.hex.muted,
-            action: "inv:menu:act:autotime",
-          },
-          {
-            label: `JOIN/LEAVE: ${joinLeave ? "ON" : "OFF"}`,
-            colorHex: joinLeave ? t.hex.success : t.hex.muted,
-            action: "inv:menu:act:joinleave",
-          },
-          {
-            label: moveMode ? "LOCK HUD" : "MOVE HUD",
-            colorHex: t.hex.accent,
-            action: "inv:menu:act:hudtoggle",
-          },
-          { label: "MAP WISHES", colorHex: t.hex.mapAccent, action: "inv:wish:page:1" },
-          { label: "CHAT LOG", colorHex: t.hex.info, action: "inv:chatlog:page:1" },
-        ],
+        buttons,
       });
 
       await sdk.hud.openWindow(server, login, "AdminPanelWindow", node);
@@ -213,6 +375,164 @@ export const menuPlugin = definePlugin({
       await openAdminPanel(server, actionCtx.login);
     });
 
+    sdk.manialink.registerAction("inv:menu:admplayers", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server || !isExplicitAdmin(actionCtx.serverId, actionCtx.login)) return;
+      await openPlayersWindow(server, actionCtx.login, 1, true);
+    });
+
+    sdk.manialink.registerAction("inv:menu:groups", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server) return;
+      await openAdminGroupsWindow(server, actionCtx.login);
+    });
+
+    sdk.manialink.registerAction("inv:menu:modlists", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server) return;
+      await openModListsWindow(server, actionCtx.login);
+    });
+
+    sdk.manialink.registerAction("inv:menu:grp:create", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.ADMIN_MANAGE)) return;
+      const name = (actionCtx.entries.group_name ?? "").trim();
+      const t = sdk.getTheme(actionCtx.serverId);
+      if (!name || name.length > 32) {
+        await server.sendChatToLogin(actionCtx.login, `${t.chat.warning}Enter a valid group name (1..32 chars).`);
+        await openAdminGroupsWindow(server, actionCtx.login);
+        return;
+      }
+      const created = sdk.adminGroups.createGroup(name, "global");
+      await server.sendChatToLogin(actionCtx.login, `${t.chat.success}Created admin group "${created.name}".`);
+      await openAdminGroupDetail(server, actionCtx.login, created.id);
+    });
+
+    sdk.manialink.registerActionPrefix("inv:menu:grp:open:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server) return;
+      const id = Number.parseInt(actionCtx.action.slice("inv:menu:grp:open:".length), 10);
+      if (Number.isFinite(id)) {
+        await openAdminGroupDetail(server, actionCtx.login, id);
+      }
+    });
+
+    sdk.manialink.registerActionPrefix("inv:menu:grp:del:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.ADMIN_MANAGE)) return;
+      const id = Number.parseInt(actionCtx.action.slice("inv:menu:grp:del:".length), 10);
+      const target = sdk.adminGroups.listGroups().find((g) => g.id === id);
+      if (target) {
+        sdk.adminGroups.deleteGroup(target.name, target.scope);
+        await sdk.hud.renderServer(server, true);
+      }
+      await openAdminGroupsWindow(server, actionCtx.login);
+    });
+
+    sdk.manialink.registerActionPrefix("inv:menu:grp:add:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.ADMIN_MANAGE)) return;
+      const id = Number.parseInt(actionCtx.action.slice("inv:menu:grp:add:".length), 10);
+      const group = sdk.adminGroups.listGroups().find((g) => g.id === id);
+      const memberLogin = (actionCtx.entries.member_login ?? "").trim();
+      if (group && memberLogin) {
+        sdk.adminGroups.addMember(group.name, memberLogin, group.scope);
+        await sdk.hud.renderServer(server, true);
+      }
+      if (Number.isFinite(id)) {
+        await openAdminGroupDetail(server, actionCtx.login, id);
+      }
+    });
+
+    sdk.manialink.registerActionPrefix("inv:menu:grp:rem:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.ADMIN_MANAGE)) return;
+      const rest = actionCtx.action.slice("inv:menu:grp:rem:".length);
+      const sepIdx = rest.indexOf(":");
+      if (sepIdx <= 0) return;
+      const id = Number.parseInt(rest.slice(0, sepIdx), 10);
+      const memberLogin = rest.slice(sepIdx + 1);
+      const group = sdk.adminGroups.listGroups().find((g) => g.id === id);
+      if (group && memberLogin) {
+        sdk.adminGroups.removeMember(group.name, memberLogin, group.scope);
+        await sdk.hud.renderServer(server, true);
+      }
+      if (Number.isFinite(id)) {
+        await openAdminGroupDetail(server, actionCtx.login, id);
+      }
+    });
+
+    sdk.manialink.registerActionPrefix("inv:menu:grp:perm:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.ADMIN_MANAGE)) return;
+      const rest = actionCtx.action.slice("inv:menu:grp:perm:".length);
+      const sepIdx = rest.indexOf(":");
+      if (sepIdx <= 0) return;
+      const id = Number.parseInt(rest.slice(0, sepIdx), 10);
+      const perm = rest.slice(sepIdx + 1);
+      if (!MANAGEABLE_PERMISSIONS.includes(perm)) return;
+      const group = sdk.adminGroups.listGroups().find((g) => g.id === id);
+      if (group) {
+        if (group.permissions.includes(perm)) {
+          sdk.adminGroups.revokePermission(group.name, perm, group.scope);
+        } else {
+          sdk.adminGroups.grantPermission(group.name, perm, group.scope);
+        }
+        await sdk.hud.renderServer(server, true);
+      }
+      if (Number.isFinite(id)) {
+        await openAdminGroupDetail(server, actionCtx.login, id);
+      }
+    });
+
+    sdk.manialink.registerActionPrefix("inv:menu:warn:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.PLAYER_WARN)) return;
+      const target = actionCtx.action.slice("inv:menu:warn:".length);
+      const t = sdk.getTheme(actionCtx.serverId);
+      await server.sendChatToLogin(target, `${t.chat.warning}[WARNING] ${t.chat.text}Please follow the server rules.`);
+      await server.sendChat(
+        `Admin ${sdk.formatPlayer(actionCtx.serverId, actionCtx.login)} warned ${sdk.formatPlayer(actionCtx.serverId, target)}.`
+      );
+      await openPlayersWindow(server, actionCtx.login, 1, true);
+    });
+
+    sdk.manialink.registerActionPrefix("inv:menu:ban:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.PLAYER_BAN)) return;
+      const target = actionCtx.action.slice("inv:menu:ban:".length);
+      if (target === actionCtx.login) return;
+      await server.banPlayer(target, "Banned by admin");
+      await server.sendChat(
+        `Admin ${sdk.formatPlayer(actionCtx.serverId, actionCtx.login)} banned ${sdk.formatPlayer(actionCtx.serverId, target)}.`
+      );
+      await openPlayersWindow(server, actionCtx.login, 1, true);
+    });
+
+    sdk.manialink.registerActionPrefix("inv:menu:unban:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.PLAYER_BAN)) return;
+      const target = actionCtx.action.slice("inv:menu:unban:".length);
+      await server.unbanPlayer(target);
+      await openModListsWindow(server, actionCtx.login);
+    });
+
+    sdk.manialink.registerActionPrefix("inv:menu:unblack:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.PLAYER_BLACKLIST)) return;
+      const target = actionCtx.action.slice("inv:menu:unblack:".length);
+      await server.unblacklistPlayer(target);
+      await openModListsWindow(server, actionCtx.login);
+    });
+
+    sdk.manialink.registerActionPrefix("inv:menu:unmute:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.PLAYER_MUTE)) return;
+      const target = actionCtx.action.slice("inv:menu:unmute:".length);
+      await server.unmutePlayer(target);
+      await openModListsWindow(server, actionCtx.login);
+    });
+
     sdk.manialink.registerAction("inv:menu:stats", async (actionCtx) => {
       const server = sdk.servers.get(actionCtx.serverId);
       if (!server) return;
@@ -284,6 +604,8 @@ export const menuPlugin = definePlugin({
         const passed = votes?.passVote(actionCtx.serverId);
         if (passed?.kind === "skip") await server.skipMap();
         else if (passed?.kind === "restart") await server.restartMap();
+        else if (passed?.kind === "extend") await server.extendLimit();
+        await sdk.hud.renderServer(server);
         await openAdminPanel(server, actionCtx.login);
         return;
       }
@@ -292,6 +614,7 @@ export const menuPlugin = definePlugin({
         if (votes?.cancelVote(actionCtx.serverId)) {
           await server.sendChat(`Admin ${adminTag} cancelled the vote.`);
         }
+        await sdk.hud.renderServer(server);
         await openAdminPanel(server, actionCtx.login);
         return;
       }

@@ -3,7 +3,7 @@
 All HUD widgets, modal windows, and buttons follow one consistent design system defined in `BRAND_UI` inside [primitives.tsx](src/sdk/ui/primitives.tsx).
 
 ## Surfaces & Shapes
-- **Panels (`RoundedCard`):** Extra-rounded corners (`R = 3.2`) rendered with anti-aliased `assets/ui/corner-*.png` quarter-circles + deep dark `theme.hex.surface` (`#0a0a0c`) fill (`modulatecolor`, `opacity = 0.62` for HUD panels, `0.72` for modal windows). Falls back cleanly to `BgsPlayerCard/BgCardSystem` when HTTP asset hosting is disabled.
+- **Panels (`RoundedCard`):** Smooth rounded corners (`R = 2.0`) rendered with anti-aliased `assets/ui/corner-*.png` quarter-circles + deep dark `theme.hex.surface` (`#0a0a0c`) fill (`modulatecolor`, `opacity = 0.48` for HUD panels, `0.58` for modal windows). Falls back cleanly to `BgsPlayerCard/BgCardSystem` when HTTP asset hosting is disabled.
 - **Headers, buttons, and CP pills:** `style="BgsPlayerCard" substyle="BgCardSystem"` — monochrome dark frosted surfaces with subtle rounded corners.
 - **No solid colored header/button backgrounds:** Use neutral dark surfaces everywhere; apply dark theme colors (`ThemeProvider`) to accent text, single-color icons, status indicators, and active highlights only.
 - **Icons:** Single-color official **Lucide** icons (`assets/icons/*.png` — `globe`, `trophy`, `map`, `timer`, `x`, `chevron-left`, `chevron-right`, `thumbs-up`, `thumbs-down`) served by Invasion's HTTP endpoint and tinted via `modulatecolor` — never raw `"X"` text buttons.

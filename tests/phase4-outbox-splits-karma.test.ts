@@ -159,8 +159,8 @@ describe("map-ratings, splits widget, and status-http", () => {
 
     expect(xml).toContain("#RequireContext CTmMlScriptIngame");
     expect(xml).toContain("Active.CurRace.Checkpoints");
-    expect(xml).toContain("[5000, 10000, 15000, 20000, 25000]");
-    expect(xml).toContain("Dedi #1");
+    expect(xml).toContain("[4800, 9600, 14500, 19400, 24300]");
+    expect(xml).toContain("OswaldMono");
   });
 
   test("serves /health and /status HTTP endpoints and handles karma + /cpt commands live", async () => {

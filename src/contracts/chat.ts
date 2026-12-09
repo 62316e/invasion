@@ -11,6 +11,7 @@ export interface ChatCommandContext {
 export interface ChatCommandDefinition {
   readonly name: string;
   readonly aliases?: readonly string[];
+  readonly adminShortcut?: boolean;
   readonly summary: string;
   readonly usage?: string;
   execute(context: ChatCommandContext): Promise<void> | void;

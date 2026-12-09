@@ -1,5 +1,5 @@
 import type { ManiaLinkNode, WidgetPlacement } from "../../contracts/index.ts";
-import { ActionButton, MovableFrame, RoundedCard } from "../../sdk/index.ts";
+import { ActionButton, MovableFrame, RoundedCard, RoundedHeader } from "../../sdk/index.ts";
 
 export interface KarmaWidgetView {
   readonly positive: number;
@@ -25,33 +25,34 @@ export function renderKarmaWidget(view: KarmaWidgetView): ManiaLinkNode {
   const innerW = width - pad * 2;
   const fillWidth = view.total > 0 && view.positive > 0 ? Math.max(0.8, (innerW * view.percentage) / 100) : 0;
   const trackBg = view.total > 0 ? `${theme.hex.error}55` : `${theme.hex.muted}33`;
-  const pctColor =
-    view.total === 0 ? theme.chat.muted : view.percentage >= 50 ? theme.chat.success : theme.chat.error;
-  const pctText = view.total === 0 ? `${pctColor}—` : `${pctColor}${view.percentage}%`;
+  const headerColorHex =
+    view.total === 0 ? theme.hex.text : view.percentage >= 50 ? theme.hex.success : theme.hex.error;
+  const headerTitle =
+    view.total === 0 ? "KARMA" : `KARMA ${view.percentage}% (${view.positive}+/${view.negative}-)`;
   const gap = 1.6;
   const btnW = (innerW - gap) / 2;
 
   return (
     <MovableFrame placement={view.placement}>
       <RoundedCard width={width} height={height} theme={theme} assetsBaseUrl={assetsBaseUrl}>
-        <label
-          pos={`${pad} -3.0`}
-          z-index={2}
-          size={`${innerW} 3.2`}
-          valign="center2"
-          text={`${theme.chat.text}KARMA  ${pctText} ${theme.chat.muted}(${view.positive}+ / ${view.negative}-)`}
-          textsize={1.0}
-          textfont="RajdhaniMono"
+        <RoundedHeader
+          width={width}
+          height={5.6}
+          title={headerTitle}
+          titleColorHex={headerColorHex}
+          icon="thumbs-up"
+          theme={theme}
+          assetsBaseUrl={assetsBaseUrl}
         />
         <quad
-          pos={`${pad} -5.8`}
+          pos={`${pad} -7.6`}
           z-index={1}
           size={`${innerW} 1.4`}
           bgcolor={trackBg}
         />
         {fillWidth > 0 ? (
           <quad
-            pos={`${pad} -5.8`}
+            pos={`${pad} -7.6`}
             z-index={2}
             size={`${fillWidth} 1.4`}
             bgcolor={`${theme.hex.success}ee`}
@@ -59,11 +60,11 @@ export function renderKarmaWidget(view: KarmaWidgetView): ManiaLinkNode {
         ) : null}
         <ActionButton
           posX={pad}
-          posY={-8.2}
+          posY={-10.0}
           width={btnW}
-          height={4.8}
-          icon="thumbs-up"
-          iconColorHex={theme.hex.success}
+          height={4.6}
+          icon={view.playerVote === 1 ? "thumbs-up-filled" : "thumbs-up"}
+          iconColorHex={view.playerVote === -1 ? theme.hex.muted : theme.hex.success}
           theme={theme}
           assetsBaseUrl={assetsBaseUrl}
           action={view.upvoteAction}
@@ -71,11 +72,11 @@ export function renderKarmaWidget(view: KarmaWidgetView): ManiaLinkNode {
         />
         <ActionButton
           posX={pad + btnW + gap}
-          posY={-8.2}
+          posY={-10.0}
           width={btnW}
-          height={4.8}
-          icon="thumbs-down"
-          iconColorHex={theme.hex.error}
+          height={4.6}
+          icon={view.playerVote === -1 ? "thumbs-down-filled" : "thumbs-down"}
+          iconColorHex={view.playerVote === 1 ? theme.hex.muted : theme.hex.error}
           theme={theme}
           assetsBaseUrl={assetsBaseUrl}
           action={view.downvoteAction}

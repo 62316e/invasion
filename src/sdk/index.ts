@@ -10,6 +10,7 @@ export {
 export type {
   ActiveVote,
   DedimaniaRecord,
+  DedimaniaService,
   DonationRecord,
   DonationStatus,
   DonationStore,
@@ -18,12 +19,14 @@ export type {
   LocalRecord,
   LocalRecordStore,
   ManiaExchangeClient,
+  MapHistoryEntry,
   MapKarmaSummary,
   MapRatingStore,
   MapRecord,
   MapStore,
   MxDownloadResult,
   MxMapSummary,
+  MxRandomOptions,
   MxSite,
   MxWorldRecord,
   RecordScoreType,
@@ -32,6 +35,7 @@ export type {
   RecordSubmitResult,
   ServerRankEntry,
   TopDonatorEntry,
+  TopSumEntry,
   VoteCastResult,
   VoteKind,
   VoteManager,
@@ -40,6 +44,7 @@ export type {
 export { definePlugin } from "./types.ts";
 export type {
   ExtendLimitResult,
+  PluginErrorNotifyOptions,
   PluginEventBus,
   PluginEventHandler,
   PluginEventMap,

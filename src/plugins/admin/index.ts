@@ -349,7 +349,11 @@ export const adminPlugin = definePlugin({
             } else if (passed.kind === "restart") {
               await cmd.broadcast(`${t.chat.success}Vote passed: restarting map!`);
               await server.restartMap();
+            } else if (passed.kind === "extend") {
+              await server.extendLimit();
+              await cmd.broadcast(`${t.chat.success}Vote passed: extended map limit!`);
             }
+            await sdk.hud.renderServer(server);
             break;
           }
           case "cancel": {
@@ -361,6 +365,7 @@ export const adminPlugin = definePlugin({
               return;
             }
             await cmd.broadcast(`Admin ${adminLabel} cancelled the vote.`);
+            await sdk.hud.renderServer(server);
             break;
           }
           case "kick": {
@@ -385,7 +390,8 @@ export const adminPlugin = definePlugin({
             await cmd.broadcast(`Admin ${adminLabel} banned ${sdk.formatPlayer(cmd.serverId, target)}.`);
             break;
           }
-          case "mute": {
+          case "mute":
+          case "ignore": {
             if (!(await requirePerm(PERMISSIONS.PLAYER_MUTE))) return;
             const target = cmd.args[1];
             if (!target) {
@@ -396,7 +402,8 @@ export const adminPlugin = definePlugin({
             await cmd.broadcast(`Admin ${adminLabel} muted ${sdk.formatPlayer(cmd.serverId, target)}.`);
             break;
           }
-          case "unmute": {
+          case "unmute":
+          case "unignore": {
             if (!(await requirePerm(PERMISSIONS.PLAYER_MUTE))) return;
             const target = cmd.args[1];
             if (!target) {
@@ -407,7 +414,8 @@ export const adminPlugin = definePlugin({
             await cmd.broadcast(`Admin ${adminLabel} unmuted ${sdk.formatPlayer(cmd.serverId, target)}.`);
             break;
           }
-          case "forcespec": {
+          case "forcespec":
+          case "spec": {
             if (!(await requirePerm(PERMISSIONS.PLAYER_FORCE_SPEC))) return;
             const target = cmd.args[1];
             if (!target) {
@@ -418,7 +426,8 @@ export const adminPlugin = definePlugin({
             await cmd.broadcast(`Admin ${adminLabel} moved ${sdk.formatPlayer(cmd.serverId, target)} to spectators.`);
             break;
           }
-          case "forceplay": {
+          case "forceplay":
+          case "play": {
             if (!(await requirePerm(PERMISSIONS.PLAYER_FORCE_SPEC))) return;
             const target = cmd.args[1];
             if (!target) {
@@ -597,6 +606,296 @@ export const adminPlugin = definePlugin({
                 ? `${t.chat.success}Deleted local record for ${sdk.formatPlayer(cmd.serverId, target, t.chat.success)}.`
                 : `${t.chat.muted}No record found for ${target}.`
             );
+            break;
+          }
+          case "unban": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_BAN))) return;
+            const target = cmd.args[1];
+            if (!target) {
+              await cmd.reply(`Usage: ${t.chat.accent}//unban <login>`);
+              return;
+            }
+            await server.unbanPlayer(target);
+            await cmd.broadcast(`Admin ${adminLabel} unbanned ${target}.`);
+            break;
+          }
+          case "black":
+          case "blacklist": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_BLACKLIST))) return;
+            const target = cmd.args[1];
+            if (!target) {
+              await cmd.reply(`Usage: ${t.chat.accent}//black <login>`);
+              return;
+            }
+            await server.blacklistPlayer(target);
+            await cmd.broadcast(`Admin ${adminLabel} blacklisted ${sdk.formatPlayer(cmd.serverId, target)}.`);
+            break;
+          }
+          case "unblack":
+          case "unblacklist": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_BLACKLIST))) return;
+            const target = cmd.args[1];
+            if (!target) {
+              await cmd.reply(`Usage: ${t.chat.accent}//unblack <login>`);
+              return;
+            }
+            await server.unblacklistPlayer(target);
+            await cmd.broadcast(`Admin ${adminLabel} removed ${target} from the blacklist.`);
+            break;
+          }
+          case "guest": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_GUEST))) return;
+            const target = cmd.args[1];
+            if (!target) {
+              await cmd.reply(`Usage: ${t.chat.accent}//guest <login>`);
+              return;
+            }
+            await server.addGuest(target);
+            await cmd.reply(`${t.chat.success}Added ${target} to the guest list.`);
+            break;
+          }
+          case "unguest": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_GUEST))) return;
+            const target = cmd.args[1];
+            if (!target) {
+              await cmd.reply(`Usage: ${t.chat.accent}//unguest <login>`);
+              return;
+            }
+            await server.removeGuest(target);
+            await cmd.reply(`${t.chat.success}Removed ${target} from the guest list.`);
+            break;
+          }
+          case "warn": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_WARN))) return;
+            const target = cmd.args[1];
+            if (!target) {
+              await cmd.reply(`Usage: ${t.chat.accent}//warn <login> [reason]`);
+              return;
+            }
+            const reason = cmd.args.slice(2).join(" ").trim() || "Please follow the server rules.";
+            await server.sendChatToLogin(target, `${t.chat.warning}[WARNING] ${t.chat.text}${reason}`);
+            await cmd.broadcast(
+              `Admin ${adminLabel} warned ${sdk.formatPlayer(cmd.serverId, target)}: ${t.chat.warning}${reason}`
+            );
+            break;
+          }
+          case "getbanlist": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_BAN))) return;
+            const list = await server.getBanList();
+            await cmd.reply(`Ban list (${list.length}): ${list.length > 0 ? list.slice(0, 20).join(", ") : `${t.chat.muted}empty`}`);
+            break;
+          }
+          case "getblacklist": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_BLACKLIST))) return;
+            const list = await server.getBlackList();
+            await cmd.reply(`Black list (${list.length}): ${list.length > 0 ? list.slice(0, 20).join(", ") : `${t.chat.muted}empty`}`);
+            break;
+          }
+          case "getguestlist": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_GUEST))) return;
+            const list = await server.getGuestList();
+            await cmd.reply(`Guest list (${list.length}): ${list.length > 0 ? list.slice(0, 20).join(", ") : `${t.chat.muted}empty`}`);
+            break;
+          }
+          case "getignorelist": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_MUTE))) return;
+            const list = await server.getIgnoreList();
+            await cmd.reply(`Ignore list (${list.length}): ${list.length > 0 ? list.slice(0, 20).join(", ") : `${t.chat.muted}empty`}`);
+            break;
+          }
+          case "cleanbanlist": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_BAN))) return;
+            await server.cleanBanList();
+            await cmd.reply(`${t.chat.success}Cleared ban list.`);
+            break;
+          }
+          case "cleanblacklist": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_BLACKLIST))) return;
+            await server.cleanBlackList();
+            await cmd.reply(`${t.chat.success}Cleared and saved blacklist.`);
+            break;
+          }
+          case "name": {
+            if (!(await requirePerm(PERMISSIONS.SERVER_CONTROL))) return;
+            const newName = cmd.args.slice(1).join(" ").trim();
+            if (!newName) {
+              await cmd.reply(`Usage: ${t.chat.accent}//name <server name>`);
+              return;
+            }
+            await server.rpc.call("SetServerName", newName);
+            await cmd.reply(`${t.chat.success}Server name updated.`);
+            break;
+          }
+          case "comment": {
+            if (!(await requirePerm(PERMISSIONS.SERVER_CONTROL))) return;
+            const newComment = cmd.args.slice(1).join(" ").trim();
+            await server.rpc.call("SetServerComment", newComment);
+            await cmd.reply(`${t.chat.success}Server comment updated.`);
+            break;
+          }
+          case "password": {
+            if (!(await requirePerm(PERMISSIONS.SERVER_CONTROL))) return;
+            const pwd = cmd.args[1] ?? "";
+            await server.rpc.call("SetServerPassword", pwd);
+            await cmd.reply(pwd ? `${t.chat.success}Server password set.` : `${t.chat.warning}Server password cleared.`);
+            break;
+          }
+          case "specpassword": {
+            if (!(await requirePerm(PERMISSIONS.SERVER_CONTROL))) return;
+            const pwd = cmd.args[1] ?? "";
+            await server.rpc.call("SetServerPasswordForSpectator", pwd);
+            await cmd.reply(pwd ? `${t.chat.success}Spectator password set.` : `${t.chat.warning}Spectator password cleared.`);
+            break;
+          }
+          case "maxplayers": {
+            if (!(await requirePerm(PERMISSIONS.SERVER_CONTROL))) return;
+            const count = Number.parseInt(cmd.args[1] ?? "", 10);
+            if (!Number.isFinite(count) || count < 1 || count > 255) {
+              await cmd.reply(`Usage: ${t.chat.accent}//maxplayers <1..255>`);
+              return;
+            }
+            await server.rpc.call("SetMaxPlayers", count);
+            await cmd.reply(`${t.chat.success}Max players set to ${count}.`);
+            break;
+          }
+          case "maxspectators": {
+            if (!(await requirePerm(PERMISSIONS.SERVER_CONTROL))) return;
+            const count = Number.parseInt(cmd.args[1] ?? "", 10);
+            if (!Number.isFinite(count) || count < 0 || count > 255) {
+              await cmd.reply(`Usage: ${t.chat.accent}//maxspectators <0..255>`);
+              return;
+            }
+            await server.rpc.call("SetMaxSpectators", count);
+            await cmd.reply(`${t.chat.success}Max spectators set to ${count}.`);
+            break;
+          }
+          case "chattime": {
+            if (!(await requirePerm(PERMISSIONS.SERVER_CONTROL))) return;
+            const ms = Number.parseInt(cmd.args[1] ?? "", 10);
+            if (!Number.isFinite(ms) || ms < 0 || ms > 60000) {
+              await cmd.reply(`Usage: ${t.chat.accent}//chattime <0..60000 ms>`);
+              return;
+            }
+            await server.rpc.call("SetChatTime", ms);
+            await cmd.reply(`${t.chat.success}Podium chat time set to ${ms}ms.`);
+            break;
+          }
+          case "planets": {
+            if (!(await requirePerm(PERMISSIONS.SERVER_PLANETS))) return;
+            const balance = await server.getServerPlanets();
+            await cmd.reply(`Server balance: ${t.chat.recordDedi}${balance} Planets`);
+            break;
+          }
+          case "pay": {
+            if (!(await requirePerm(PERMISSIONS.SERVER_PLANETS))) return;
+            const target = cmd.args[1]?.trim() ?? "";
+            const amount = Number.parseInt(cmd.args[2] ?? "", 10);
+            const label = cmd.args.slice(3).join(" ").trim() || "Server Payout";
+            if (!target || !Number.isFinite(amount) || amount < 10 || amount > 1000000) {
+              await cmd.reply(`Usage: ${t.chat.accent}//pay <login> <10..1000000> [label]`);
+              return;
+            }
+            const billId = await server.payPlanets(target, amount, label);
+            await cmd.reply(
+              `${t.chat.success}Paid ${t.chat.recordDedi}${amount} Planets${t.chat.success} to ${target} (bill #${billId}).`
+            );
+            break;
+          }
+          case "endround": {
+            if (!(await requirePerm(PERMISSIONS.MAP_SKIP))) return;
+            await server.endRound();
+            await cmd.broadcast(`Admin ${adminLabel} ended the current round.`);
+            break;
+          }
+          case "endwu": {
+            if (!(await requirePerm(PERMISSIONS.MAP_SKIP))) return;
+            await server.endWarmUp();
+            await cmd.broadcast(`Admin ${adminLabel} ended warm-up.`);
+            break;
+          }
+          case "pause": {
+            if (!(await requirePerm(PERMISSIONS.SERVER_CONTROL))) return;
+            await server.setPause(true);
+            await cmd.broadcast(`Admin ${adminLabel} paused the match.`);
+            break;
+          }
+          case "resume": {
+            if (!(await requirePerm(PERMISSIONS.SERVER_CONTROL))) return;
+            await server.setPause(false);
+            await cmd.broadcast(`Admin ${adminLabel} resumed the match.`);
+            break;
+          }
+          case "rskip": {
+            if (!(await requirePerm(PERMISSIONS.MAP_SKIP))) return;
+            await server.rpc.call("NextMap", true);
+            await cmd.broadcast(`Admin ${adminLabel} skipped the map (scores reset).`);
+            break;
+          }
+          case "rres": {
+            if (!(await requirePerm(PERMISSIONS.MAP_RESTART))) return;
+            await server.rpc.call("RestartMap", true);
+            await cmd.broadcast(`Admin ${adminLabel} restarted the map (scores reset).`);
+            break;
+          }
+          case "ta":
+          case "rounds":
+          case "laps":
+          case "cup":
+          case "team":
+          case "mode": {
+            if (!(await requirePerm(PERMISSIONS.SERVER_CONTROL))) return;
+            const scriptMap: Record<string, string> = {
+              ta: "TimeAttack.Script.txt",
+              rounds: "Rounds.Script.txt",
+              laps: "Laps.Script.txt",
+              cup: "Cup.Script.txt",
+              team: "Team.Script.txt",
+            };
+            const scriptName = action === "mode" ? (cmd.args[1]?.trim() ?? "") : scriptMap[action] ?? "";
+            if (!scriptName || scriptName.includes("..")) {
+              await cmd.reply(`Usage: ${t.chat.accent}//ta | //rounds | //laps | //cup | //team | //mode <Script.txt>`);
+              return;
+            }
+            await server.rpc.call("SetScriptName", scriptName);
+            await cmd.broadcast(
+              `Admin ${adminLabel} switched next game mode to ${t.chat.accent}${scriptName}${t.chat.text} (takes effect on next map).`
+            );
+            break;
+          }
+          case "script": {
+            if (!(await requirePerm(PERMISSIONS.SERVER_CONTROL))) return;
+            const key = cmd.args[1]?.trim() ?? "";
+            const rawVal = cmd.args[2];
+            if (!key || rawVal === undefined) {
+              await cmd.reply(`Usage: ${t.chat.accent}//script <SettingKey> <value>`);
+              return;
+            }
+            let parsedVal: string | number | boolean = rawVal;
+            if (rawVal.toLowerCase() === "true") parsedVal = true;
+            else if (rawVal.toLowerCase() === "false") parsedVal = false;
+            else if (/^-?\d+(\.\d+)?$/.test(rawVal)) parsedVal = Number(rawVal);
+            await server.rpc.call("SetModeScriptSettings", { [key]: parsedVal });
+            await cmd.reply(`${t.chat.success}Set ModeScript setting ${t.chat.accent}${key}${t.chat.text} = ${String(parsedVal)}`);
+            break;
+          }
+          case "channel":
+          case "c": {
+            if (!(await requirePerm(PERMISSIONS.CHAT_ADMIN))) return;
+            const message = cmd.args.slice(1).join(" ").trim();
+            if (!message) {
+              await cmd.reply(`Usage: ${t.chat.accent}//channel <message>`);
+              return;
+            }
+            const online = sdk.players.getOnline(cmd.serverId);
+            const recipients = online.filter(
+              (p) =>
+                sdk.hasPermission(cmd.serverId, p.login, PERMISSIONS.CHAT_ADMIN) ||
+                sdk.hasPermission(cmd.serverId, p.login, PERMISSIONS.ADMIN_MANAGE)
+            );
+            const formatted = `${t.chat.warning}[Admin] ${adminLabel}${t.chat.warning}: ${t.chat.text}${message}`;
+            for (const recipient of recipients) {
+              await server.sendChatToLogin(recipient.login, formatted);
+            }
             break;
           }
           default:

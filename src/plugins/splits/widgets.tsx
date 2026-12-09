@@ -1,5 +1,5 @@
 import type { ManiaLinkNode, WidgetPlacement } from "../../contracts/index.ts";
-import { MovableFrame, RoundedCard } from "../../sdk/index.ts";
+import { BRAND_UI, MovableFrame } from "../../sdk/index.ts";
 
 export interface BestCheckpointItem {
   readonly index: number;
@@ -24,32 +24,33 @@ export interface SplitsWidgetView {
 export function renderBestCheckpointsWidget(view: BestCheckpointsWidgetView): ManiaLinkNode {
   const { theme } = view.placement;
   const visible = view.items.slice(0, 12);
-  const pillW = 34;
-  const pillH = 6.0;
-  const stepX = 35.5;
-  const stepY = 7.4;
+  const pillW = 28.5;
+  const pillH = 4.5;
+  const midY = -pillH / 2;
+  const stepX = 29.6;
+  const stepY = 5.3;
 
   return (
-    <MovableFrame placement={view.placement}>
+    <MovableFrame placement={view.placement} disableEntrance>
       {visible.length === 0 ? (
         <frame>
           <quad
             pos="0 0"
             z-index={0}
             size={`${pillW} ${pillH}`}
-            style="BgsPlayerCard"
-            substyle="BgCardSystem"
+            style={BRAND_UI.surfaceStyle}
+            substyle={BRAND_UI.surfaceSubstyle}
             colorize={theme.hex.surface}
-            opacity={0.62}
+            opacity={BRAND_UI.cardOpacity}
           />
           <label
-            pos={`${pillW / 2} ${-pillH / 2}`}
+            pos={`${pillW / 2} ${midY}`}
             z-index={1}
-            size={`${pillW - 2} 4`}
+            size={`${pillW - 2} 3.2`}
             halign="center"
             valign="center2"
             text={`${theme.chat.muted}Best Checkpoints`}
-            textsize={0.95}
+            textsize={0.78}
             textfont="RajdhaniMono"
           />
         </frame>
@@ -63,36 +64,36 @@ export function renderBestCheckpointsWidget(view: BestCheckpointsWidgetView): Ma
                 pos="0 0"
                 z-index={0}
                 size={`${pillW} ${pillH}`}
-                style="BgsPlayerCard"
-                substyle="BgCardSystem"
+                style={BRAND_UI.surfaceStyle}
+                substyle={BRAND_UI.surfaceSubstyle}
                 colorize={theme.hex.surface}
-                opacity={0.64}
+                opacity={BRAND_UI.cardOpacity}
               />
               <label
-                pos="1.6 -3.0"
+                pos={`1.4 ${midY}`}
                 z-index={1}
-                size="4 4"
+                size="3.8 3.2"
                 valign="center2"
                 text={`${theme.chat.accent}${item.index}.`}
-                textsize={0.95}
+                textsize={0.78}
                 textfont="RajdhaniMono"
               />
               <label
-                pos="5.8 -3.0"
+                pos={`5.3 ${midY}`}
                 z-index={1}
-                size="10.5 4"
+                size="9.0 3.2"
                 valign="center2"
                 text={`${theme.chat.text}${item.formattedTime}`}
-                textsize={0.95}
+                textsize={0.78}
                 textfont="RajdhaniMono"
               />
               <label
-                pos="16.8 -3.0"
+                pos={`14.6 ${midY}`}
                 z-index={1}
-                size="15.8 4"
+                size="12.8 3.2"
                 valign="center2"
                 text={`${theme.chat.text}${item.holderName}`}
-                textsize={0.9}
+                textsize={0.75}
               />
             </frame>
           );
@@ -109,22 +110,25 @@ function toMsIntArray(values: readonly number[]): string {
   return `[${values.map((v) => Math.floor(v)).join(", ")}]`;
 }
 
-function escapeMsString(value: string): string {
-  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\r", " ").replaceAll("\n", " ");
+function hexToMsVec3(hex: string): string {
+  const clean = hex.replace(/^#/, "").slice(0, 6);
+  const r = (Number.parseInt(clean.slice(0, 2), 16) / 255).toFixed(3);
+  const g = (Number.parseInt(clean.slice(2, 4), 16) / 255).toFixed(3);
+  const b = (Number.parseInt(clean.slice(4, 6), 16) / 255).toFixed(3);
+  return `<${r}, ${g}, ${b}>`;
 }
 
 function buildSplitsScript(view: SplitsWidgetView): string {
   const { theme } = view.placement;
-  const totalCp = Math.max(1, view.totalCheckpoints);
-  const pbArr = toMsIntArray(view.pbCheckpoints);
   const targetArr = toMsIntArray(view.targetCheckpoints);
-  const targetLabel = escapeMsString(view.targetLabel);
-  const isLap = view.lapRace ? "True" : "False";
+  const fastVec = hexToMsVec3(theme.hex.splitFaster);
+  const slowVec = hexToMsVec3(theme.hex.splitSlower);
+  const tieVec = hexToMsVec3(theme.hex.splitEqual);
 
   return `
 #RequireContext CTmMlScriptIngame
 
-Text FormatDelta(Integer _Diff) {
+Text FormatTmDelta(Integer _Diff) {
   declare Integer AbsDiff = _Diff;
   declare Text Sign = "+";
   if (AbsDiff < 0) {
@@ -136,18 +140,15 @@ Text FormatDelta(Integer _Diff) {
   declare Integer Mins = AbsDiff / 60000;
   declare Integer Secs = (AbsDiff % 60000) / 1000;
   declare Integer Ms = AbsDiff % 1000;
+  declare Text SecStr = "" ^ Secs;
+  if (Secs < 10) SecStr = "0" ^ Secs;
   declare Text MsStr = "" ^ Ms;
   if (Ms < 10) MsStr = "00" ^ Ms;
   else if (Ms < 100) MsStr = "0" ^ Ms;
-  if (Mins > 0) {
-    declare Text SecStr = "" ^ Secs;
-    if (Secs < 10) SecStr = "0" ^ Secs;
-    return Sign ^ Mins ^ ":" ^ SecStr ^ "." ^ MsStr;
-  }
-  return Sign ^ Secs ^ "." ^ MsStr;
+  return Sign ^ Mins ^ ":" ^ SecStr ^ "." ^ MsStr;
 }
 
-Text FormatTime(Integer _Time) {
+Text FormatTmTime(Integer _Time) {
   declare Integer Mins = _Time / 60000;
   declare Integer Secs = (_Time % 60000) / 1000;
   declare Integer Ms = _Time % 1000;
@@ -161,14 +162,14 @@ Text FormatTime(Integer _Time) {
 
 main() {
   declare CMlFrame Panel <=> (Page.GetFirstChild("splits_panel") as CMlFrame);
-  declare CMlLabel CpLabel <=> (Page.GetFirstChild("splits_cp") as CMlLabel);
-  declare CMlLabel PbLabel <=> (Page.GetFirstChild("splits_pb") as CMlLabel);
-  declare CMlLabel TargetLabel <=> (Page.GetFirstChild("splits_target") as CMlLabel);
-  declare Integer TotalCp = ${totalCp};
-  declare Boolean IsLap = ${isLap};
-  declare Integer[] PbCps = ${pbArr};
+  declare CMlQuad BgQuad <=> (Page.GetFirstChild("splits_bg") as CMlQuad);
+  declare CMlLabel MainLabel <=> (Page.GetFirstChild("splits_target") as CMlLabel);
   declare Integer[] TargetCps = ${targetArr};
-  declare Text TargetName = "${targetLabel}";
+  declare Integer[] CurRunCps = Integer[];
+  declare Integer[] PrevRunCps = Integer[];
+  declare Vec3 FastColor = ${fastVec};
+  declare Vec3 SlowColor = ${slowVec};
+  declare Vec3 TieColor = ${tieVec};
   declare Integer PrevCount = -1;
 
   while (True) {
@@ -182,56 +183,54 @@ main() {
     PrevCount = Count;
 
     if (Count <= 0) {
+      if (CurRunCps.count > 0) {
+        PrevRunCps.clear();
+        foreach (T in CurRunCps) {
+          PrevRunCps.add(T);
+        }
+        CurRunCps.clear();
+      }
       if (Panel != Null) Panel.Hide();
       continue;
     }
 
-    if (Panel != Null) Panel.Show();
-    declare Integer CpNum = Count % TotalCp;
-    if (CpNum == 0) CpNum = TotalCp;
     declare Integer Idx = Count - 1;
     declare Integer CurTime = Active.CurRace.Checkpoints[Idx];
-
-    if (CpLabel != Null) {
-      if (IsLap) {
-        CpLabel.Value = "${theme.chat.accent}L" ^ (Active.CurrentNbLaps + 1) ^ " CP " ^ CpNum ^ "/" ^ TotalCp;
-      } else {
-        CpLabel.Value = "${theme.chat.accent}CP " ^ CpNum ^ "/" ^ TotalCp;
+    CurRunCps.clear();
+    for (I, 0, Idx) {
+      if (Active.CurRace.Checkpoints.existskey(I)) {
+        CurRunCps.add(Active.CurRace.Checkpoints[I]);
       }
     }
 
-    if (PbLabel != Null) {
-      if (PbCps.count > Idx && PbCps[Idx] > 0) {
-        declare Integer Diff = CurTime - PbCps[Idx];
-        declare Text Color = "${theme.chat.error}";
-        if (Diff < 0) Color = "${theme.chat.primary}";
-        else if (Diff == 0) Color = "${theme.chat.success}";
-        PbLabel.Value = "${theme.chat.muted}PB " ^ Color ^ FormatDelta(Diff);
-      } else {
-        PbLabel.Value = "${theme.chat.text}" ^ FormatTime(CurTime);
-      }
+    declare Boolean HasServerTarget = TargetCps.count > Idx && TargetCps[Idx] > 0;
+    declare Boolean HasPrevTarget = !HasServerTarget && PrevRunCps.count > Idx && PrevRunCps[Idx] > 0;
+
+    if (Panel != Null) {
+      Panel.Show();
     }
 
-    if (TargetLabel != Null) {
-      if (TargetCps.count > Idx && TargetCps[Idx] > 0 && TargetName != "") {
-        declare Integer TDiff = CurTime - TargetCps[Idx];
-        declare Text TColor = "${theme.chat.error}";
-        if (TDiff < 0) TColor = "${theme.chat.success}";
-        else if (TDiff == 0) TColor = "${theme.chat.recordDedi}";
-        TargetLabel.Value = "${theme.chat.recordDedi}" ^ TargetName ^ " " ^ TColor ^ FormatDelta(TDiff);
-      } else {
-        TargetLabel.Value = "";
-      }
-    }
+    if (HasServerTarget || HasPrevTarget) {
+      declare Integer RefTime = 0;
+      if (HasServerTarget) RefTime = TargetCps[Idx];
+      else RefTime = PrevRunCps[Idx];
+      declare Integer TDiff = CurTime - RefTime;
 
-    if (Count == TotalCp) {
-      if (PbCps.count < TotalCp || PbCps[TotalCp - 1] <= 0 || CurTime < PbCps[TotalCp - 1]) {
-        PbCps.clear();
-        for (I, 0, TotalCp - 1) {
-          if (Active.CurRace.Checkpoints.existskey(I)) {
-            PbCps.add(Active.CurRace.Checkpoints[I]);
-          }
-        }
+      if (BgQuad != Null) {
+        if (TDiff < 0) BgQuad.BgColor = FastColor;
+        else if (TDiff > 0) BgQuad.BgColor = SlowColor;
+        else BgQuad.BgColor = TieColor;
+      }
+
+      if (MainLabel != Null) {
+        MainLabel.Value = "$s" ^ FormatTmDelta(TDiff);
+      }
+    } else {
+      if (BgQuad != Null) {
+        BgQuad.BgColor = TieColor;
+      }
+      if (MainLabel != Null) {
+        MainLabel.Value = "$s" ^ FormatTmTime(CurTime);
       }
     }
   }
@@ -240,47 +239,32 @@ main() {
 }
 
 export function renderSplitsWidget(view: SplitsWidgetView): ManiaLinkNode {
-  const { width, height, theme, assetsBaseUrl } = view.placement;
-  const midY = -height / 2;
+  const { width, height, theme } = view.placement;
+  const halfH = height / 2;
 
   return (
-    <MovableFrame placement={view.placement}>
-      <frame id="splits_panel" hidden={view.placement.moveMode ? 0 : 1}>
-        <RoundedCard width={width} height={height} theme={theme} assetsBaseUrl={assetsBaseUrl} opacity={0.58}>
-          <label
-            id="splits_cp"
-            pos={`3 ${midY}`}
-            z-index={2}
-            size="17 5"
-            valign="center2"
-            text={`${theme.chat.accent}CP 0/0`}
-            textsize={1.5}
-            textfont="RajdhaniMono"
-            textemboss={1}
-          />
-          <label
-            id="splits_pb"
-            pos={`22 ${midY}`}
-            z-index={2}
-            size="27 5.5"
-            valign="center2"
-            text={`${theme.chat.primary}-0.000`}
-            textsize={2.1}
-            textfont="RajdhaniMono"
-            textemboss={1}
-          />
-          <label
-            id="splits_target"
-            pos={`50 ${midY}`}
-            z-index={2}
-            size="28 5"
-            valign="center2"
-            text=""
-            textsize={1.6}
-            textfont="RajdhaniMono"
-            textemboss={1}
-          />
-        </RoundedCard>
+    <MovableFrame placement={view.placement} hasCustomScript disableEntrance>
+      <frame id="splits_panel" pos={`0 ${-halfH}`} hidden={view.placement.moveMode ? 0 : 1}>
+        <quad
+          id="splits_bg"
+          pos={`0 ${halfH}`}
+          z-index={1}
+          size={`${width} ${height}`}
+          bgcolor={theme.hex.splitFaster}
+          opacity={0.65}
+        />
+        <label
+          id="splits_target"
+          pos={`${width / 2} 0`}
+          z-index={2}
+          size={`${width - 4} ${height}`}
+          halign="center"
+          valign="center2"
+          text="$s-0:00.000"
+          textcolor={theme.hex.text}
+          textsize={3.0}
+          textfont="OswaldMono"
+        />
       </frame>
       {view.placement.moveMode ? null : <script>{buildSplitsScript(view)}</script>}
     </MovableFrame>

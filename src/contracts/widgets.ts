@@ -10,6 +10,7 @@ export interface WidgetPlacement {
   readonly savePositionAction: string;
   readonly theme: ResolvedTheme;
   readonly assetsBaseUrl?: string;
+  readonly animEpoch?: number;
 }
 
 export interface RecordRowView {
@@ -26,6 +27,7 @@ export interface RecordsWidgetView {
   readonly accentColor: string;
   readonly highlightColor: string;
   readonly rows: readonly RecordRowView[];
+  readonly emptyText?: string;
   readonly openWindowAction?: string;
   readonly placement: WidgetPlacement;
 }

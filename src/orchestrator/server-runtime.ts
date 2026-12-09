@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import type {
   ChatRouter,
   DedicatedCallback,
@@ -108,6 +108,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
 
   const checkpointsByLogin = new Map<string, number[]>();
   const lastFinishKeyByLogin = new Map<string, { score: number; at: number }>();
+  const commandTimestampsByLogin = new Map<string, number[]>();
 
   const matchState = createMatchStateMachine("disconnected");
   matchState.onTransition((tr) => {
@@ -319,25 +320,46 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
       relativePath: string,
       bytes: Uint8Array
     ): Promise<(DedicatedMapInfo & { copperPrice: number }) | null> {
-      let wroteLocally = false;
+      if (relativePath.includes("..") || relativePath.includes("\0")) {
+        throw new Error("Invalid map relative path");
+      }
+      let written = false;
+      let writeRpcError: unknown = null;
       try {
-        const mapsDir = asString(await rpc.call("GetMapsDirectory"));
-        if (mapsDir.length > 0) {
-          const fullPath = join(mapsDir, relativePath);
-          mkdirSync(dirname(fullPath), { recursive: true });
-          writeFileSync(fullPath, bytes);
-          wroteLocally = true;
-        }
+        const res = await rpc.call("WriteFile", relativePath, bytes);
+        written = res === true || res === 1;
       } catch (error) {
-        logger.debug("Local map write failed, falling back to WriteFile RPC", { error: String(error) });
+        writeRpcError = error;
+        logger.debug("WriteFile RPC failed, checking local maps directory fallback", { error: String(error) });
       }
 
-      if (!wroteLocally) {
-        await rpc.call("WriteFile", relativePath, bytes);
+      if (!written) {
+        try {
+          const mapsDir = asString(await rpc.call("GetMapsDirectory"));
+          if (mapsDir.length > 0 && existsSync(mapsDir)) {
+            const baseDir = realpathSync(mapsDir);
+            const fullPath = resolve(baseDir, relativePath);
+            const prefix = baseDir.endsWith(sep) ? baseDir : `${baseDir}${sep}`;
+            if (!fullPath.startsWith(prefix)) {
+              throw new Error("Map path escapes maps directory");
+            }
+            mkdirSync(dirname(fullPath), { recursive: true });
+            writeFileSync(fullPath, bytes);
+            written = true;
+          }
+        } catch (error) {
+          logger.debug("Local map write fallback failed", { error: String(error) });
+        }
+      }
+
+      if (!written) {
+        const detail = writeRpcError instanceof Error ? writeRpcError.message : String(writeRpcError ?? "WriteFile returned false");
+        throw new Error(`Unable to write map file ${relativePath} to dedicated server (${detail})`);
       }
 
       await rpc.call("CheckMapForCurrentServerParams", relativePath);
       await rpc.call("AddMap", relativePath);
+      await runtime.saveMatchSettings();
 
       try {
         return parseMapInfo(await rpc.call("GetMapInfo", relativePath));
@@ -347,12 +369,141 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
       }
     },
 
+    async removeMap(fileName: string, eraseFile = false): Promise<boolean> {
+      if (!fileName || fileName.includes("..") || fileName.includes("\0")) {
+        return false;
+      }
+      await rpc.call("RemoveMap", fileName);
+      if (eraseFile) {
+        try {
+          const mapsDir = asString(await rpc.call("GetMapsDirectory"));
+          if (mapsDir.length > 0) {
+            const baseDir = existsSync(mapsDir) ? realpathSync(mapsDir) : resolve(mapsDir);
+            const prefix = baseDir.endsWith(sep) ? baseDir : `${baseDir}${sep}`;
+            const candidate = resolve(baseDir, fileName);
+            if (candidate.startsWith(prefix) && existsSync(candidate)) {
+              const realTarget = realpathSync(candidate);
+              if (realTarget.startsWith(prefix)) {
+                unlinkSync(realTarget);
+              }
+            }
+          }
+        } catch (error) {
+          logger.warn("Local map file erase failed", { fileName, error: String(error) });
+        }
+      }
+      await runtime.saveMatchSettings();
+      return true;
+    },
+
+    async saveMatchSettings(): Promise<boolean> {
+      const target = settings.getEffective<string>(config.id, "server", "matchSettingsFile", "MatchSettings/invasion.txt");
+      try {
+        await rpc.call("SaveMatchSettings", target);
+        return true;
+      } catch (error) {
+        logger.debug("SaveMatchSettings skipped", { target, error: String(error) });
+        return false;
+      }
+    },
+
     async kickPlayer(login: string, reason = ""): Promise<void> {
       await rpc.call("Kick", login, reason);
     },
 
     async banPlayer(login: string, reason = ""): Promise<void> {
       await rpc.call("Ban", login, reason);
+    },
+
+    async unbanPlayer(login: string): Promise<void> {
+      await rpc.call("UnBan", login);
+    },
+
+    async blacklistPlayer(login: string): Promise<void> {
+      await rpc.call("BlackList", login);
+      await runtime.saveBlackList();
+    },
+
+    async unblacklistPlayer(login: string): Promise<void> {
+      await rpc.call("UnBlackList", login);
+      await runtime.saveBlackList();
+    },
+
+    async addGuest(login: string): Promise<void> {
+      await rpc.call("AddGuest", login);
+      await runtime.saveGuestList();
+    },
+
+    async removeGuest(login: string): Promise<void> {
+      await rpc.call("RemoveGuest", login);
+      await runtime.saveGuestList();
+    },
+
+    async saveBlackList(): Promise<boolean> {
+      const file = settings.getEffective<string>(config.id, "server", "blackListFile", "blacklist.txt");
+      try {
+        await rpc.call("SaveBlackList", file);
+        return true;
+      } catch (error) {
+        logger.debug("SaveBlackList skipped", { file, error: String(error) });
+        return false;
+      }
+    },
+
+    async saveGuestList(): Promise<boolean> {
+      const file = settings.getEffective<string>(config.id, "server", "guestListFile", "guestlist.txt");
+      try {
+        await rpc.call("SaveGuestList", file);
+        return true;
+      } catch (error) {
+        logger.debug("SaveGuestList skipped", { file, error: String(error) });
+        return false;
+      }
+    },
+
+    async getBanList(): Promise<string[]> {
+      const raw = await rpc.call("GetBanList", 200, 0);
+      return Array.isArray(raw)
+        ? raw
+            .map((item) => (typeof item === "object" && item !== null ? asString((item as XmlRpcStruct).Login) : ""))
+            .filter((l) => l.length > 0)
+        : [];
+    },
+
+    async getBlackList(): Promise<string[]> {
+      const raw = await rpc.call("GetBlackList", 200, 0);
+      return Array.isArray(raw)
+        ? raw
+            .map((item) => (typeof item === "object" && item !== null ? asString((item as XmlRpcStruct).Login) : ""))
+            .filter((l) => l.length > 0)
+        : [];
+    },
+
+    async getGuestList(): Promise<string[]> {
+      const raw = await rpc.call("GetGuestList", 200, 0);
+      return Array.isArray(raw)
+        ? raw
+            .map((item) => (typeof item === "object" && item !== null ? asString((item as XmlRpcStruct).Login) : ""))
+            .filter((l) => l.length > 0)
+        : [];
+    },
+
+    async getIgnoreList(): Promise<string[]> {
+      const raw = await rpc.call("GetIgnoreList", 200, 0);
+      return Array.isArray(raw)
+        ? raw
+            .map((item) => (typeof item === "object" && item !== null ? asString((item as XmlRpcStruct).Login) : ""))
+            .filter((l) => l.length > 0)
+        : [];
+    },
+
+    async cleanBanList(): Promise<void> {
+      await rpc.call("CleanBanList");
+    },
+
+    async cleanBlackList(): Promise<void> {
+      await rpc.call("CleanBlackList");
+      await runtime.saveBlackList();
     },
 
     async mutePlayer(login: string): Promise<void> {
@@ -365,6 +516,31 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
 
     async forceSpectator(login: string, mode: 0 | 1 | 2 = 1): Promise<void> {
       await rpc.call("ForceSpectator", login, mode);
+    },
+
+    async endRound(): Promise<void> {
+      try {
+        await rpc.call("TriggerModeScriptEventArray", "Trackmania.ForceEndRound", [""]);
+      } catch (error) {
+        logger.debug("Trackmania.ForceEndRound mode event fallback", { error: String(error) });
+        await rpc.call("ForceEndRound");
+      }
+    },
+
+    async endWarmUp(): Promise<void> {
+      await rpc.call("TriggerModeScriptEventArray", "Trackmania.WarmUp.ForceStop", [""]);
+    },
+
+    async setPause(paused: boolean): Promise<void> {
+      await rpc.call("TriggerModeScriptEventArray", "Maniaplanet.Pause.SetActive", [paused ? "true" : "false"]);
+    },
+
+    async getServerPlanets(): Promise<number> {
+      return asNumber(await rpc.call("GetServerPlanets"));
+    },
+
+    async payPlanets(login: string, amount: number, label: string): Promise<number> {
+      return asNumber(await rpc.call("Pay", login, Math.floor(amount), label));
     },
 
     async sendBill(fromLogin: string, amount: number, label: string, destinationLogin?: string): Promise<number> {
@@ -779,6 +955,17 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         break;
       }
       case "ManiaPlanet.EndMatch": {
+        const rawRankings = Array.isArray(callback.params[0]) ? callback.params[0] : [];
+        const first = rawRankings[0];
+        if (typeof first === "object" && first !== null && !Array.isArray(first)) {
+          const top = first as XmlRpcStruct;
+          const winnerLogin = asString(top.Login);
+          const bestTime = asNumber(top.BestTime, -1);
+          const score = asNumber(top.Score, 0);
+          if (winnerLogin && (bestTime > 0 || score > 0)) {
+            players.incrementWins(winnerLogin);
+          }
+        }
         await enterPodiumPhase("end_match");
         break;
       }
@@ -884,6 +1071,20 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         const trimmed = text.trim();
         const normalizedText =
           trimmed === "+++" || trimmed === "++" || trimmed === "---" || trimmed === "--" ? `/${trimmed}` : text;
+        const parsedPreview = chat.parse(normalizedText);
+        if (parsedPreview) {
+          const maxCmds = Math.max(1, settings.getEffective<number>(config.id, "chat", "rateLimitMax", 20));
+          const windowMs = Math.max(1000, settings.getEffective<number>(config.id, "chat", "rateLimitWindowMs", 5000));
+          const nowMs = Date.now();
+          const recent = (commandTimestampsByLogin.get(login) ?? []).filter((ts) => nowMs - ts < windowMs);
+          if (recent.length >= maxCmds) {
+            const t = currentTheme();
+            await sendChatToLogin(login, `${t.chat.warning}Slow down — command rate limit reached.`);
+            return;
+          }
+          recent.push(nowMs);
+          commandTimestampsByLogin.set(login, recent);
+        }
         const handled = await chat.dispatch({
           serverId: config.id,
           login,

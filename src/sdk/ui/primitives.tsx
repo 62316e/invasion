@@ -9,7 +9,9 @@ export type LucideIconName =
   | "chevron-left"
   | "chevron-right"
   | "thumbs-up"
+  | "thumbs-up-filled"
   | "thumbs-down"
+  | "thumbs-down-filled"
   | "clock"
   | "server"
   | "users"
@@ -22,12 +24,12 @@ export type LucideIconName =
 export const BRAND_UI = {
   surfaceStyle: "BgsPlayerCard",
   surfaceSubstyle: "BgCardSystem",
-  panelCornerRadius: 3.2,
-  cardOpacity: 0.62,
-  windowOpacity: 0.72,
-  headerOpacity: 0.68,
-  buttonOpacity: 0.68,
-  buttonActiveOpacity: 0.88,
+  panelCornerRadius: 2.0,
+  cardOpacity: 0.48,
+  windowOpacity: 0.58,
+  headerOpacity: 0.56,
+  buttonOpacity: 0.56,
+  buttonActiveOpacity: 0.82,
   railWidth: 46,
   tableRowHeight: 4.6,
   tableSelectedRowHeight: 5.0,
@@ -41,7 +43,9 @@ export const BRAND_UI = {
     "chevron-left": { style: "Icons64x64_1", substyle: "ArrowPrev" },
     "chevron-right": { style: "Icons64x64_1", substyle: "ArrowNext" },
     "thumbs-up": { style: "Icons64x64_1", substyle: "Add" },
+    "thumbs-up-filled": { style: "Icons64x64_1", substyle: "Add" },
     "thumbs-down": { style: "Icons64x64_1", substyle: "Sub" },
+    "thumbs-down-filled": { style: "Icons64x64_1", substyle: "Sub" },
     clock: { style: "Icons64x64_1", substyle: "TrackInfo" },
     server: { style: "Icons128x128_1", substyle: "Lan" },
     users: { style: "Icons128x128_1", substyle: "Buddies" },
@@ -105,9 +109,38 @@ export function RoundedCard(props: {
   readonly assetsBaseUrl?: string;
   readonly opacity?: number;
   readonly action?: string;
+  readonly glow?: boolean;
   readonly children?: ManiaLinkChild;
 }): ManiaLinkNode {
-  const { width, height, theme, assetsBaseUrl, opacity = BRAND_UI.cardOpacity, action, children } = props;
+  const { width, height, theme, assetsBaseUrl, opacity = BRAND_UI.cardOpacity, action, glow = true, children } = props;
+  const r = Math.min(BRAND_UI.panelCornerRadius, width / 3, height / 3);
+  const clipInset = Math.min(1.6, r * 0.5);
+  const clipW = Math.max(2, width - clipInset * 2);
+  const clipH = Math.max(2, height - clipInset * 2);
+  const glowSize = Math.max(22, Math.min(58, Math.min(width, height) * 1.15));
+
+  const glowLayer =
+    glow && assetsBaseUrl ? (
+      <frame
+        id="inv_glow_clip"
+        pos={`${clipInset} ${-clipInset}`}
+        size={`${clipW} ${clipH}`}
+        z-index={1}
+        clip={1}
+      >
+        <quad
+          id="inv_glow"
+          pos={`${clipW / 2} ${-clipH / 2}`}
+          z-index={1}
+          halign="center"
+          valign="center"
+          size={`${glowSize} ${glowSize}`}
+          image={`${assetsBaseUrl}/ui/glow.png`}
+          modulatecolor={theme.hex.accent}
+          opacity={0}
+        />
+      </frame>
+    ) : null;
 
   if (!assetsBaseUrl) {
     return (
@@ -123,12 +156,12 @@ export function RoundedCard(props: {
           action={action}
           scriptevents={action ? 1 : undefined}
         />
+        {glowLayer}
         {children}
       </frame>
     );
   }
 
-  const r = Math.min(BRAND_UI.panelCornerRadius, width / 3, height / 3);
   const innerW = Math.max(0, width - r * 2);
   const innerH = Math.max(0, height - r * 2);
   const bg = `${theme.hex.surface}${opacityToAlphaHex(opacity)}`;
@@ -179,6 +212,7 @@ export function RoundedCard(props: {
         />
       ) : null}
       {innerW > 0 ? <quad pos={`${r} ${-(height - r)}`} z-index={0} size={`${innerW} ${r}`} bgcolor={bg} /> : null}
+      {glowLayer}
       {children}
     </frame>
   );
@@ -280,6 +314,7 @@ export function ActionButton(props: {
   return (
     <frame pos={`${posX} ${posY}`} z-index={zIndex}>
       <quad
+        class={active ? "inv_btn_active" : "inv_btn"}
         pos="0 0"
         z-index={0}
         size={`${width} ${height}`}

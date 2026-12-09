@@ -305,6 +305,75 @@ function distToSegment(px: number, py: number, s: Segment): number {
   return Math.hypot(px - (s.x1 + t * dx), py - (s.y1 + t * dy));
 }
 
+function pointInSegments(px: number, py: number, segments: readonly Segment[]): boolean {
+  let inside = false;
+  for (let i = 0; i < segments.length; i++) {
+    const s = segments[i]!;
+    if ((s.y1 > py) !== (s.y2 > py)) {
+      const xIntersect = s.x1 + ((py - s.y1) * (s.x2 - s.x1)) / (s.y2 - s.y1);
+      if (px < xIntersect) {
+        inside = !inside;
+      }
+    }
+  }
+  return inside;
+}
+
+function renderFilledLucideIconPng(
+  fillSegments: readonly Segment[],
+  cutoutSegments: readonly Segment[],
+  size = 64,
+  strokeWidth = 1.6,
+  cutoutWidth = 1.5
+): Uint8Array {
+  const rgba = new Uint8Array(size * size * 4);
+  const halfStroke = strokeWidth / 2;
+  const halfCut = cutoutWidth / 2;
+  const samples = 4;
+  const invSamples2 = 1 / (samples * samples);
+  const scale = 24 / size;
+
+  for (let py = 0; py < size; py++) {
+    for (let px = 0; px < size; px++) {
+      let hits = 0;
+      for (let sy = 0; sy < samples; sy++) {
+        const vy = (py + (sy + 0.5) / samples) * scale;
+        for (let sx = 0; sx < samples; sx++) {
+          const vx = (px + (sx + 0.5) / samples) * scale;
+          let cut = false;
+          for (let c = 0; c < cutoutSegments.length; c++) {
+            if (distToSegment(vx, vy, cutoutSegments[c]!) <= halfCut) {
+              cut = true;
+              break;
+            }
+          }
+          if (cut) continue;
+          let filled = pointInSegments(vx, vy, fillSegments);
+          if (!filled) {
+            for (let i = 0; i < fillSegments.length; i++) {
+              if (distToSegment(vx, vy, fillSegments[i]!) <= halfStroke) {
+                filled = true;
+                break;
+              }
+            }
+          }
+          if (filled) {
+            hits++;
+          }
+        }
+      }
+      if (hits > 0) {
+        const idx = (py * size + px) * 4;
+        rgba[idx] = 255;
+        rgba[idx + 1] = 255;
+        rgba[idx + 2] = 255;
+        rgba[idx + 3] = Math.round(hits * invSamples2 * 255);
+      }
+    }
+  }
+  return encodePngRgba(size, size, rgba);
+}
+
 function renderLucideIconPng(segments: readonly Segment[], size = 64, strokeWidth = 2.1): Uint8Array {
   const rgba = new Uint8Array(size * size * 4);
   const halfStroke = strokeWidth / 2;
@@ -340,6 +409,29 @@ function renderLucideIconPng(segments: readonly Segment[], size = 64, strokeWidt
         rgba[idx + 1] = 255;
         rgba[idx + 2] = 255;
         rgba[idx + 3] = Math.round(hits * invSamples2 * 255);
+      }
+    }
+  }
+  return encodePngRgba(size, size, rgba);
+}
+
+function renderRadialGlowPng(size = 128): Uint8Array {
+  const rgba = new Uint8Array(size * size * 4);
+  const half = size / 2;
+  for (let py = 0; py < size; py++) {
+    const dy = (py + 0.5 - half) / half;
+    for (let px = 0; px < size; px++) {
+      const dx = (px + 0.5 - half) / half;
+      const r2 = dx * dx + dy * dy;
+      if (r2 >= 1) continue;
+      const falloff = Math.exp(-4.0 * r2) * (1 - r2);
+      const alpha = Math.max(0, Math.min(255, Math.round(falloff * 255)));
+      if (alpha > 0) {
+        const idx = (py * size + px) * 4;
+        rgba[idx] = 255;
+        rgba[idx + 1] = 255;
+        rgba[idx + 2] = 255;
+        rgba[idx + 3] = alpha;
       }
     }
   }
@@ -474,8 +566,33 @@ for (const [name, segments] of Object.entries(LUCIDE_ICONS)) {
   console.log(`Generated assets/icons/${name}.png (${png.length} bytes)`);
 }
 
+const FILLED_ICONS: Record<string, { readonly fill: readonly Segment[]; readonly cutout: readonly Segment[] }> = {
+  "thumbs-up-filled": {
+    fill: parseSvgPath(
+      "M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"
+    ),
+    cutout: parseSvgPath("M7.2 10v12"),
+  },
+  "thumbs-down-filled": {
+    fill: parseSvgPath(
+      "M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"
+    ),
+    cutout: parseSvgPath("M16.8 14V2"),
+  },
+};
+
+for (const [name, spec] of Object.entries(FILLED_ICONS)) {
+  const png = renderFilledLucideIconPng(spec.fill, spec.cutout, 64, 1.4, 1.4);
+  writeFileSync(join(iconsDir, `${name}.png`), png);
+  console.log(`Generated assets/icons/${name}.png (${png.length} bytes)`);
+}
+
 for (const corner of ["tl", "tr", "bl", "br"] as const) {
   const png = renderCornerPng(corner, 128);
   writeFileSync(join(uiDir, `corner-${corner}.png`), png);
   console.log(`Generated assets/ui/corner-${corner}.png (${png.length} bytes)`);
 }
+
+const glowPng = renderRadialGlowPng(128);
+writeFileSync(join(uiDir, "glow.png"), glowPng);
+console.log(`Generated assets/ui/glow.png (${glowPng.length} bytes)`);

@@ -1,5 +1,12 @@
 import type { Logger } from "../../contracts/index.ts";
-import type { ManiaExchangeClient, MxDownloadResult, MxMapSummary, MxSite, MxWorldRecord } from "../../sdk/index.ts";
+import type {
+  ManiaExchangeClient,
+  MxDownloadResult,
+  MxMapSummary,
+  MxRandomOptions,
+  MxSite,
+  MxWorldRecord,
+} from "../../sdk/index.ts";
 
 export interface ManiaExchangeClientOptions {
   readonly logger: Logger;
@@ -17,6 +24,20 @@ interface CacheEntry<T> {
 const DEFAULT_BASE_URLS: Record<MxSite, string> = {
   tm: "https://tm.mania.exchange",
   sm: "https://sm.mania.exchange",
+};
+
+const TM2_ENV_IDS: Readonly<Record<string, number>> = {
+  canyon: 1,
+  stadium: 2,
+  valley: 3,
+  lagoon: 4,
+};
+
+const TM2_ENV_NAMES: Readonly<Record<number, string>> = {
+  1: "Canyon",
+  2: "Stadium",
+  3: "Valley",
+  4: "Lagoon",
 };
 
 const MAP_FIELDS = "MapId,MapUid,Name,GbxMapName,Uploader.Name,Environment,MoodFull,TitlePack,AwardCount,Length";
@@ -40,12 +61,19 @@ function parseMapSummary(raw: unknown): MxMapSummary | null {
   const gbxName = typeof obj.GbxMapName === "string" && obj.GbxMapName.length > 0 ? obj.GbxMapName : "";
   const name = gbxName || (typeof obj.Name === "string" ? obj.Name : `MX #${mapId}`);
 
+  const environment =
+    typeof obj.Environment === "string"
+      ? obj.Environment
+      : typeof obj.Environment === "number"
+        ? (TM2_ENV_NAMES[obj.Environment] ?? String(obj.Environment))
+        : "";
+
   return {
     mapId,
     mapUid,
     name,
     author: uploader,
-    environment: typeof obj.Environment === "string" ? obj.Environment : "",
+    environment,
     mood: typeof obj.MoodFull === "string" ? obj.MoodFull : "",
     titlePack: typeof obj.TitlePack === "string" ? obj.TitlePack : "",
     awards: typeof obj.AwardCount === "number" ? obj.AwardCount : 0,
@@ -191,6 +219,65 @@ export function createManiaExchangeClient(options: ManiaExchangeClientOptions): 
       const parsed = results.map(parseMapSummary).filter((m): m is MxMapSummary => m !== null);
       setCached(key, parsed);
       return parsed;
+    },
+
+    async getRandomMaps(site: MxSite, options?: MxRandomOptions): Promise<MxMapSummary[]> {
+      const draws = Math.max(1, Math.min(8, Math.floor(options?.count ?? 4)));
+      const params = new URLSearchParams();
+      params.set("fields", MAP_FIELDS);
+      params.set("random", "1");
+      params.set("count", "1");
+      if (options?.environment) {
+        const envId = TM2_ENV_IDS[options.environment.trim().toLowerCase()];
+        if (envId !== undefined) {
+          params.set("environment", String(envId));
+        }
+      }
+      if (options?.author && options.author.trim().length > 0) {
+        params.set("author", options.author.trim());
+      }
+      if (options?.minAwards && options.minAwards > 0) {
+        params.set("awardsmin", String(Math.floor(options.minAwards)));
+      }
+      if (options?.minLengthMs && options.minLengthMs > 0) {
+        params.set("lengthmin", String(Math.floor(options.minLengthMs)));
+      }
+      if (options?.maxLengthMs && options.maxLengthMs > 0) {
+        params.set("lengthmax", String(Math.floor(options.maxLengthMs)));
+      }
+      const url = `${baseUrls[site]}/api/maps?${params.toString()}`;
+      const batches = await Promise.all(Array.from({ length: draws }, () => fetchJson(url)));
+      const seen = new Set<number>();
+      const collected: MxMapSummary[] = [];
+      for (const json of batches) {
+        const results = Array.isArray(json?.Results) ? json.Results : [];
+        for (const raw of results) {
+          const parsed = parseMapSummary(raw);
+          if (!parsed || seen.has(parsed.mapId)) {
+            continue;
+          }
+          if (options?.minLengthMs && parsed.lengthMs > 0 && parsed.lengthMs < options.minLengthMs) {
+            continue;
+          }
+          if (options?.maxLengthMs && parsed.lengthMs > 0 && parsed.lengthMs > options.maxLengthMs) {
+            continue;
+          }
+          seen.add(parsed.mapId);
+          collected.push(parsed);
+        }
+      }
+      return collected;
+    },
+
+    async getMapPackMaps(site: MxSite, packId: number): Promise<MxMapSummary[]> {
+      const id = Math.floor(packId);
+      if (!Number.isFinite(id) || id <= 0) {
+        return [];
+      }
+      const url = `${baseUrls[site]}/api/maps?fields=${MAP_FIELDS}&mappackid=${id}&count=50`;
+      const json = await fetchJson(url);
+      const results = Array.isArray(json?.Results) ? json.Results : [];
+      return results.map(parseMapSummary).filter((m): m is MxMapSummary => m !== null);
     },
 
     async downloadMap(site: MxSite, mapId: number): Promise<MxDownloadResult> {

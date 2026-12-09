@@ -90,7 +90,7 @@ export const liveRankingsPlugin = definePlugin({
           return;
         }
         const summary = rows
-          .map((r) => `${t.chat.success}${r.rank}. $fff${r.displayName}$z$s ${t.chat.muted}(${t.chat.text}${r.formattedTime}${t.chat.muted})`)
+          .map((r) => `${t.chat.success}${r.rank}. ${t.chat.text}${r.displayName}$z$s ${t.chat.muted}(${t.chat.text}${r.formattedTime}${t.chat.muted})`)
           .join(` ${t.chat.muted}| `);
         await cmd.reply(`${t.chat.success}Live Rankings${t.chat.text}: ${summary}`);
       },

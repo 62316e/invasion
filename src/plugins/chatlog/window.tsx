@@ -82,7 +82,7 @@ export function renderChatLogWindow(view: ChatLogWindowView): ManiaLinkNode {
                   z-index={1}
                   size="30 4.0"
                   valign="center2"
-                  text={`$fff${row.nickname}`}
+                  text={`${theme.chat.text}${row.nickname}`}
                   textsize={1.05}
                 />
                 <label

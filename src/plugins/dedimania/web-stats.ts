@@ -4,6 +4,7 @@ export interface DedimaniaWebStats {
   readonly wrCount: number;
   readonly top3Count: number;
   readonly top10Count: number;
+  readonly mapUids: readonly string[];
 }
 
 interface CacheEntry {
@@ -19,6 +20,12 @@ export function parseDedimaniaStatsHtml(login: string, html: string): DedimaniaW
   const rankCellPattern = new RegExp(`<td\\b[^>]*class=["']?c["']?[^>]*>\\s*(\\d{1,3})\\s*<\\/td>`, "gi");
   const tdPattern = new RegExp(`<td\\b[^>]*>([\\s\\S]*?)<\\/td>`, "gi");
   const tagStripPattern = new RegExp(`<[^>]+>`, "g");
+  const uidPattern = new RegExp(`[?&]Uid=([A-Za-z0-9_-]{16,32})`, "g");
+  const uidSet = new Set<string>();
+  for (const m of html.matchAll(uidPattern)) {
+    if (m[1]) uidSet.add(m[1]);
+  }
+  const mapUids = [...uidSet];
   const rows = html.match(trPattern);
   if (!rows || rows.length === 0) {
     const rankCells = [...html.matchAll(rankCellPattern)];
@@ -34,7 +41,7 @@ export function parseDedimaniaStatsHtml(login: string, html: string): DedimaniaW
       if (rank >= 1 && rank <= 3) top3Count++;
       if (rank >= 1 && rank <= 10) top10Count++;
     }
-    return { login, totalRecords: rankCells.length, wrCount, top3Count, top10Count };
+    return { login, totalRecords: rankCells.length, wrCount, top3Count, top10Count, mapUids };
   }
 
   let totalRecords = 0;
@@ -58,7 +65,7 @@ export function parseDedimaniaStatsHtml(login: string, html: string): DedimaniaW
     if (rank <= 10) top10Count++;
   }
 
-  return { login, totalRecords, wrCount, top3Count, top10Count };
+  return { login, totalRecords, wrCount, top3Count, top10Count, mapUids };
 }
 
 export function createDedimaniaWebStatsFetcher(options?: {

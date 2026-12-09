@@ -4,35 +4,35 @@ A fast, multi-server **TrackMania 2 / ShootMania (ManiaPlanet 4)** server contro
 
 ## Why Invasion?
 
-Legacy ManiaPlanet controllers (PHP ManiaLive / eXpansion + MySQL) spawn one PHP process per server, fork external processes for HTTP calls, require a dedicated MySQL/MariaDB server, and couple plugins directly to global state.
+Legacy ManiaPlanet controllers (PHP + MySQL) spawn one PHP process per server, fork external processes for HTTP calls, require a dedicated MySQL/MariaDB server, and couple plugins directly to global state.
 
 Invasion solves this from day one:
-- **Multi-server in a single process:** Run 1 to 30+ dedicated servers in one lightweight process (~48 MB RAM) — ideal for modest VPS / 12 GB hosts.
+- **Multi-server in a single process:** Run 1 to 30+ dedicated servers in one lightweight process (~48 MB RAM), leaving almost all host memory free for the game servers.
 - **Zero external database:** Embedded `bun:sqlite` in WAL mode with automated online backups and strict per-module/plugin table ownership.
 - **Non-blocking async I/O:** Native async GBX XML-RPC framing, Dedimania deflate/multicall with circuit breaker and crash-safe SQLite outbox, and ManiaExchange API v2.
 - **True Plugin SDK:** Every feature is a self-contained folder under `src/plugins/`. Third-party plugins drop in via `servers.json` using the exact same SDK and Brand UI kit.
-- **Modern Brand UI:** Dark rounded cards, Lucide single-color PNG icons, per-player drag-and-save widget positions in SQLite, TAB scorestable panels, and a deterministic `MatchStateMachine` (`disconnected` ⇄ `race` ⇄ `podium`).
+- **Modern Brand UI:** Dark rounded cards, Lucide single-color PNG icons (with automatic built-in ManiaPlanet fallback), client-side `AnimMgr` animations, per-player drag-and-save widget positions in SQLite, TAB scorestable panels, and a deterministic `MatchStateMachine` (`disconnected` ⇄ `race` ⇄ `podium`).
 
 ## Built-in Plugins (16)
 
 | Plugin | Features & Commands |
 | --- | --- |
-| `server-info` | Server Info + live client clock widget, `/ping`, `/help`, `/players`, `/servers`, `/pm` |
-| `maps` | Map Info (`AT` + live `MX` WR), TAB `Now Playing` / `Next Map`, Maps window, Jukebox (`/list`, `/jb`, `/drop`), ManiaExchange (`/mx search\|info\|add`, `/add`) |
-| `local-records` | SQLite window-function rankings, Local Records & Personal Best widgets, Podium `Server Ranks`, `/recs`, `/pb`, `/topranks` |
-| `dedimania` | Real Dedimania XML-RPC + crash-safe outbox + `Top1GReplay`, Dedimania widget & window, server Dedi #1 cache, `/dedirecs`, `/deditop`, `/dedistats` |
+| `server-info` | Server Info + live client clock widget, `/ping`, `/help`, `/players`, `/servers`, `/server`, `/serverlogin`, `/pm`, `/r`, `/laston`, `/wins` |
+| `maps` | Map Info (`AT` + live `MX` WR), TAB `Now Playing` / `Next Map`, Maps window, persistent SQLite Jukebox & Map History, `/list`, `/jb`, `/drop`, `/nextmap`, `/mapinfo`, `/history`, `/best`, `/worst`, `/mx search\|info\|add`, `//add`, `//rmx` (`short\|med\|long\|nodedi\|new`), `//addpack`, `//mxupdate`, `//removethis`, `//erasethis`, `//replaymap`, `//previous`, `//clearjukebox`, `//shuffle` |
+| `local-records` | SQLite window-function rankings, Local Records & Personal Best widgets, Podium `Server Ranks`, `/recs`, `/pb`, `/topranks`, `/rank`, `/nextrank`, `/topsums`, `/cps`, `/seccps` |
+| `dedimania` | Real Dedimania XML-RPC + crash-safe outbox + `Top1GReplay`, Dedimania widget & window, server Dedi #1 cache, `/dedirecs`, `/deditop`, `/dedistats`, `/dedicps`, `/dediseccps`, `//savededi` |
 | `karma` | Map karma widget + Podium `Rate Map`, `/++`, `/--`, `+++`/`---`, `/karma` |
 | `splits` | Sequential `Best Checkpoints` pills, client-side live `Splits` ManiaScript, `/cpt <rank> <dedi\|local>` |
 | `live-rankings` | Live session standings widget during race + `/live` |
 | `hunt` | Private per-player hunt map bookmark list (SQLite + modal window), `/hunt [add\|del\|jb\|list]` |
-| `votes` | Ratio-based votes with early fail: `/skip`, `/res`, `/extend` (`/ext`), `/y`, `/n` |
+| `votes` | Ratio-based votes with early fail & cooldown: `/skip`, `/res`, `/extend` (`/ext`), `/endround` (`/er`), `/balance`, `/kick`, `/ban`, `/y`, `/n` |
 | `donations` | Planets `SendBill` / `BillUpdated` ledger, Podium `Top Donators`, `/donate`, `/donators` |
-| `playtime` | Session playtime tracking, Podium `Top Playtime`, `/playtime` |
-| `menu` | Left-rail quick menu (`Maps`, `Hunt`, `Players`, `Stats`, admin-only `Admin`), `/playerswin`, `/stats`, `/adminpanel` |
-| `chatlog` | 100-message ring buffer + `/chatlog` window |
+| `playtime` | Session playtime tracking, Podium `Top Playtime`, `/playtime`, `/played` |
+| `menu` | Left-rail quick menu (`Maps`, `Hunt`, `Players`, `Stats`, admin-only `Admin`), Players moderation (`SPEC`/`MUTE`/`WARN`/`KICK`/`BAN`), Admins & Roles UI, Ban/Black/Mute lists UI, `/playerswin`, `/stats`, `/adminpanel` |
+| `chatlog` | Persistent SQLite chat history (500/server) + `/chatlog` window |
 | `idle-kick` | Configurable AFK auto-spec / auto-kick (`/idle spec\|kick\|off\|status`) |
 | `map-suggestion` | Player MX map wishes queue (`/wish <mxId>`, `/wishes`) with 1-click admin approve/drop |
-| `admin` | RBAC admin groups (`/admin group ...`), `/admin skip\|res\|extend\|pass\|cancel\|kick\|ban\|mute\|unmute\|forcespec\|forceplay\|delrec`, Autotime, Join/Leave toggle, periodic InfoMessages, `/hud`, `/theme` |
+| `admin` | `//` shorthand + RBAC admin groups (`//group`), moderation (`//kick\|ban\|unban\|black\|unblack\|guest\|unguest\|warn\|mute\|unmute\|spec\|play\|getbanlist\|getblacklist\|getguestlist\|getignorelist\|cleanbanlist\|cleanblacklist`), server & mode control (`//skip\|res\|rskip\|rres\|extend\|endround\|endwu\|pause\|resume\|ta\|rounds\|laps\|cup\|team\|mode\|script\|name\|comment\|password\|specpassword\|maxplayers\|maxspectators\|chattime\|planets\|pay\|delrec\|channel`), Autotime, Join/Leave, InfoMessages, `/hud`, `/theme` |
 
 ## Quickstart
 
@@ -79,7 +79,7 @@ Create `servers.json` in the project root:
 }
 ```
 
-> `statusHttp.publicUrl` is optional for local servers (`127.0.0.1`), and required for public servers so remote game clients can download the PNG icons and other assets.
+> `statusHttp.publicUrl` is optional for local servers (`127.0.0.1`), and recommended for public servers so remote game clients download the PNG icons and other assets (otherwise Invasion automatically falls back to built-in ManiaPlanet assets). `POST /shutdown` only accepts loopback requests unless `statusHttp.shutdownToken` is set.
 
 ### Becoming SuperAdmin
 

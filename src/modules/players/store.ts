@@ -116,6 +116,23 @@ export function createPlayerStore(db: DatabaseHandle): PlayerStore {
       return rows.map(toRecord);
     },
 
+    getTopWinners(limit = 15): PlayerRecord[] {
+      const rows = db.query<PlayerRow>(
+        "SELECT login, nickname, nation, ip, wins, time_played, updated_at FROM players WHERE wins > 0 ORDER BY wins DESC, updated_at DESC LIMIT ?",
+        [Math.max(1, Math.floor(limit))]
+      );
+      return rows.map(toRecord);
+    },
+
+    searchByQuery(query: string, limit = 10): PlayerRecord[] {
+      const pattern = `%${query.trim().toLowerCase()}%`;
+      const rows = db.query<PlayerRow>(
+        "SELECT login, nickname, nation, ip, wins, time_played, updated_at FROM players WHERE LOWER(login) LIKE ? OR LOWER(nickname) LIKE ? ORDER BY updated_at DESC LIMIT ?",
+        [pattern, pattern, Math.max(1, Math.floor(limit))]
+      );
+      return rows.map(toRecord);
+    },
+
     trackOnline(serverId, player, now): OnlinePlayer {
       const entry: OnlinePlayer = {
         ...player,

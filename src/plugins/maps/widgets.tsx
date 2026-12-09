@@ -23,12 +23,19 @@ export interface NextMapWidgetView {
   readonly placement: WidgetPlacement;
 }
 
+export type MapsFilterMode = "all" | "norec" | "nodedi" | "finished" | "rated" | "jb";
+export type MapsSortColumn = "index" | "name" | "author" | "at" | "karma" | "rank" | "dedi";
+export type MapsSortDirection = "asc" | "desc";
+
 export interface MapsWindowRow {
   readonly index: number;
   readonly uid: string;
   readonly name: string;
   readonly author: string;
   readonly authorTime: string;
+  readonly karmaText?: string;
+  readonly playerRankText?: string;
+  readonly dediRankText?: string;
   readonly jukeboxAction: string;
   readonly isQueued: boolean;
 }
@@ -40,6 +47,10 @@ export interface MapsWindowView {
   readonly rows: readonly MapsWindowRow[];
   readonly page: number;
   readonly totalPages: number;
+  readonly filter?: MapsFilterMode;
+  readonly sortBy?: MapsSortColumn;
+  readonly sortDir?: MapsSortDirection;
+  readonly query?: string;
   readonly closeAction: string;
   readonly prevAction?: string;
   readonly nextAction?: string;
@@ -143,8 +154,8 @@ export function renderNextMapWidget(view: NextMapWidgetView): ManiaLinkNode {
 
 export function renderMapsWindow(view: MapsWindowView): ManiaLinkNode {
   const { theme, assetsBaseUrl } = view;
-  const w = 136;
-  const h = 88;
+  const w = 156;
+  const h = 94;
   const left = -w / 2;
   const top = h / 2;
   const rowH = BRAND_UI.tableRowHeight;
@@ -153,6 +164,33 @@ export function renderMapsWindow(view: MapsWindowView): ManiaLinkNode {
   const midY = -rowH / 2;
   const selectedOffset = (selectedRowH - rowH) / 2;
   const accentFocus = `${theme.hex.accent}55`;
+  const activeFilter: MapsFilterMode = view.filter ?? "all";
+  const activeSort: MapsSortColumn = view.sortBy ?? "index";
+  const activeDir: MapsSortDirection = view.sortDir ?? "asc";
+
+  const filters: readonly { id: MapsFilterMode; label: string; width: number }[] = [
+    { id: "all", label: "ALL", width: 13 },
+    { id: "norec", label: "NO LOCAL", width: 21 },
+    { id: "nodedi", label: "NO DEDI", width: 19 },
+    { id: "finished", label: "FINISHED", width: 20 },
+    { id: "rated", label: "RATED", width: 16 },
+    { id: "jb", label: "JUKEBOX", width: 20 },
+  ];
+
+  const sortLabel = (col: MapsSortColumn, base: string): string => {
+    if (activeSort !== col) {
+      return `${theme.chat.muted}${base}`;
+    }
+    const arrow = activeDir === "asc" ? "^" : "v";
+    return `${theme.chat.accent}${base} ${arrow}`;
+  };
+
+  let filterX = 2.6;
+  const filterButtons = filters.map((item) => {
+    const x = filterX;
+    filterX += item.width + 1.4;
+    return { ...item, x };
+  });
 
   return (
     <frame pos={`${left} ${top}`} z-index={30}>
@@ -178,67 +216,226 @@ export function renderMapsWindow(view: MapsWindowView): ManiaLinkNode {
           action={view.closeAction}
           zIndex={4}
         />
-        {view.rows.map((row, idx) => {
-          const y = -(10.8 + idx * rowPitch);
-          const quadH = row.isQueued ? selectedRowH : rowH;
-          const quadY = row.isQueued ? selectedOffset : 0;
-          const rowBg = row.isQueued ? `${theme.hex.success}44` : `${theme.hex.surface}00`;
-          return (
-            <frame pos={`2.6 ${y}`} z-index={2}>
-              <quad
-                pos={`0 ${quadY}`}
-                z-index={0}
-                size={`${w - 5.2} ${quadH}`}
-                bgcolor={rowBg}
-                bgcolorfocus={accentFocus}
-                action={row.jukeboxAction}
-              />
-              <label
-                pos={`1.6 ${midY}`}
-                z-index={1}
-                size="8 4.0"
-                valign="center2"
-                text={`${theme.chat.accent}${row.index}.`}
-                textsize={1.1}
-              />
-              <label
-                pos={`10 ${midY}`}
-                z-index={1}
-                size="64 4.0"
-                valign="center2"
-                text={row.name}
-                textsize={1.1}
-                textcolor={theme.hex.text}
-              />
-              <label
-                pos={`76 ${midY}`}
-                z-index={1}
-                size="30 4.0"
-                valign="center2"
-                text={`${theme.chat.muted}${row.author}`}
-                textsize={1.05}
-              />
-              <label
-                pos={`108 ${midY}`}
-                z-index={1}
-                size="16 4.0"
-                valign="center2"
-                text={`${theme.chat.success}${row.authorTime}`}
-                textsize={1.05}
-                textfont="RajdhaniMono"
-              />
-              <label
-                pos={`126 ${midY}`}
-                z-index={1}
-                size="8 4.0"
-                halign="right"
-                valign="center2"
-                text={row.isQueued ? `${theme.chat.success}JB` : `${theme.chat.accent}+`}
-                textsize={1.1}
-              />
-            </frame>
-          );
-        })}
+        <frame pos="0 -10.2" z-index={3}>
+          {filterButtons.map((btn) => (
+            <ActionButton
+              posX={btn.x}
+              posY={0}
+              width={btn.width}
+              height={4.8}
+              label={btn.label}
+              theme={theme}
+              assetsBaseUrl={assetsBaseUrl}
+              action={`inv:win:maps:filter:${btn.id}`}
+              active={activeFilter === btn.id}
+              textSize={0.88}
+              zIndex={3}
+            />
+          ))}
+          {view.query ? (
+            <ActionButton
+              posX={w - 28.6}
+              posY={0}
+              width={26}
+              height={4.8}
+              label={`X "${view.query.slice(0, 10)}"`}
+              theme={theme}
+              assetsBaseUrl={assetsBaseUrl}
+              action="inv:win:maps:clearq"
+              textSize={0.85}
+              zIndex={3}
+            />
+          ) : null}
+        </frame>
+        <frame pos="2.6 -16.2" z-index={2}>
+          <quad pos="0 0" z-index={0} size={`${w - 5.2} 4.2`} bgcolor={`${theme.hex.surface}88`} />
+          <label
+            pos="1.2 -2.1"
+            z-index={1}
+            size="6.5 3.6"
+            valign="center2"
+            text={sortLabel("index", "#")}
+            textsize={0.95}
+            action="inv:win:maps:sort:index"
+            focusareacolor1={`${theme.hex.surface}00`}
+            focusareacolor2={accentFocus}
+          />
+          <label
+            pos="8.2 -2.1"
+            z-index={1}
+            size="50 3.6"
+            valign="center2"
+            text={sortLabel("name", "MAP")}
+            textsize={0.95}
+            action="inv:win:maps:sort:name"
+            focusareacolor1={`${theme.hex.surface}00`}
+            focusareacolor2={accentFocus}
+          />
+          <label
+            pos="59.5 -2.1"
+            z-index={1}
+            size="24 3.6"
+            valign="center2"
+            text={sortLabel("author", "AUTHOR")}
+            textsize={0.95}
+            action="inv:win:maps:sort:author"
+            focusareacolor1={`${theme.hex.surface}00`}
+            focusareacolor2={accentFocus}
+          />
+          <label
+            pos="84.8 -2.1"
+            z-index={1}
+            size="14.5 3.6"
+            valign="center2"
+            text={sortLabel("at", "AT")}
+            textsize={0.95}
+            action="inv:win:maps:sort:at"
+            focusareacolor1={`${theme.hex.surface}00`}
+            focusareacolor2={accentFocus}
+          />
+          <label
+            pos="100.5 -2.1"
+            z-index={1}
+            size="12 3.6"
+            valign="center2"
+            text={sortLabel("karma", "KARMA")}
+            textsize={0.95}
+            action="inv:win:maps:sort:karma"
+            focusareacolor1={`${theme.hex.surface}00`}
+            focusareacolor2={accentFocus}
+          />
+          <label
+            pos="113.8 -2.1"
+            z-index={1}
+            size="12 3.6"
+            valign="center2"
+            text={sortLabel("rank", "LOCAL")}
+            textsize={0.95}
+            action="inv:win:maps:sort:rank"
+            focusareacolor1={`${theme.hex.surface}00`}
+            focusareacolor2={accentFocus}
+          />
+          <label
+            pos="127.0 -2.1"
+            z-index={1}
+            size="12 3.6"
+            valign="center2"
+            text={sortLabel("dedi", "DEDI")}
+            textsize={0.95}
+            action="inv:win:maps:sort:dedi"
+            focusareacolor1={`${theme.hex.surface}00`}
+            focusareacolor2={accentFocus}
+          />
+          <label
+            pos="149.2 -2.1"
+            z-index={1}
+            size="7 3.6"
+            halign="right"
+            valign="center2"
+            text={`${theme.chat.muted}JB`}
+            textsize={0.95}
+          />
+        </frame>
+        {view.rows.length === 0 ? (
+          <label
+            pos={`${w / 2} -48`}
+            z-index={2}
+            size="100 6"
+            halign="center"
+            valign="center2"
+            text={`${theme.chat.muted}No maps match this filter.`}
+            textsize={1.2}
+          />
+        ) : (
+          view.rows.map((row, idx) => {
+            const y = -(21.2 + idx * rowPitch);
+            const quadH = row.isQueued ? selectedRowH : rowH;
+            const quadY = row.isQueued ? selectedOffset : 0;
+            const rowBg = row.isQueued ? `${theme.hex.success}44` : `${theme.hex.surface}00`;
+            return (
+              <frame pos={`2.6 ${y}`} z-index={2}>
+                <quad
+                  pos={`0 ${quadY}`}
+                  z-index={0}
+                  size={`${w - 5.2} ${quadH}`}
+                  bgcolor={rowBg}
+                  bgcolorfocus={accentFocus}
+                  action={row.jukeboxAction}
+                />
+                <label
+                  pos={`1.2 ${midY}`}
+                  z-index={1}
+                  size="6.5 4.0"
+                  valign="center2"
+                  text={`${theme.chat.accent}${row.index}.`}
+                  textsize={1.05}
+                />
+                <label
+                  pos={`8.2 ${midY}`}
+                  z-index={1}
+                  size="50 4.0"
+                  valign="center2"
+                  text={row.name}
+                  textsize={1.05}
+                  textcolor={theme.hex.text}
+                />
+                <label
+                  pos={`59.5 ${midY}`}
+                  z-index={1}
+                  size="24 4.0"
+                  valign="center2"
+                  text={`${theme.chat.muted}${row.author}`}
+                  textsize={1.0}
+                />
+                <label
+                  pos={`84.8 ${midY}`}
+                  z-index={1}
+                  size="14.5 4.0"
+                  valign="center2"
+                  text={`${theme.chat.success}${row.authorTime}`}
+                  textsize={1.0}
+                  textfont="RajdhaniMono"
+                />
+                <label
+                  pos={`100.5 ${midY}`}
+                  z-index={1}
+                  size="12 4.0"
+                  valign="center2"
+                  text={row.karmaText ?? `${theme.chat.muted}-`}
+                  textsize={1.0}
+                  textfont="RajdhaniMono"
+                />
+                <label
+                  pos={`113.8 ${midY}`}
+                  z-index={1}
+                  size="12 4.0"
+                  valign="center2"
+                  text={row.playerRankText ?? `${theme.chat.muted}-`}
+                  textsize={1.0}
+                  textfont="RajdhaniMono"
+                />
+                <label
+                  pos={`127.0 ${midY}`}
+                  z-index={1}
+                  size="12 4.0"
+                  valign="center2"
+                  text={row.dediRankText ?? `${theme.chat.muted}-`}
+                  textsize={1.0}
+                  textfont="RajdhaniMono"
+                />
+                <label
+                  pos={`149.2 ${midY}`}
+                  z-index={1}
+                  size="7 4.0"
+                  halign="right"
+                  valign="center2"
+                  text={row.isQueued ? `${theme.chat.success}JB` : `${theme.chat.accent}+`}
+                  textsize={1.05}
+                />
+              </frame>
+            );
+          })
+        )}
         <frame pos={`0 ${-(h - 8.6)}`} z-index={3}>
           {view.prevAction ? (
             <ActionButton

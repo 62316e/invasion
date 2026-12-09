@@ -53,18 +53,18 @@ export const splitsPlugin = definePlugin({
       widgetId: "best_checkpoints",
       title: "Best Checkpoints",
       posX: -108,
-      posY: 88,
-      width: 214,
-      height: 14,
+      posY: 88.5,
+      width: 177,
+      height: 10,
     });
 
     sdk.hud.registerDefaultLayout({
       widgetId: "splits",
       title: "Checkpoint Splits",
-      posX: -40,
-      posY: 46,
-      width: 80,
-      height: 9.5,
+      posX: 1,
+      posY: 44.2,
+      width: 36,
+      height: 6.2,
     });
 
     sdk.hud.registerWidget({

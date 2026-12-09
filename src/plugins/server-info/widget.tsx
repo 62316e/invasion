@@ -11,14 +11,50 @@ export interface ServerInfoWidgetView {
   readonly placement: WidgetPlacement;
 }
 
-const CLOCK_SCRIPT = `
+function buildClockScript(posX: number, posY: number, animEpoch: number): string {
+  const startX = posX < -40 ? posX - 9 : posX > 40 ? posX + 9 : posX;
+  return `
 #Include "TextLib" as TL
 
 main() {
+  declare CMlFrame Root <=> (Page.GetFirstChild("root") as CMlFrame);
+  declare Integer InvHudEpoch_server_info for LocalUser = -1;
+  if (Root != Null && InvHudEpoch_server_info != ${animEpoch}) {
+    Root.RelativePosition_V3 = <${startX.toFixed(2)}, ${posY.toFixed(2)}>;
+    AnimMgr.Add(Root, "<frame pos='${posX.toFixed(2)} ${posY.toFixed(2)}' />", 240, CAnimManager::EAnimManagerEasing::CubicOut);
+  }
+  InvHudEpoch_server_info = ${animEpoch};
   declare CMlLabel ClockLabel <=> (Page.GetFirstChild("inv_clock") as CMlLabel);
+  declare CMlFrame GlowClip <=> (Page.GetFirstChild("inv_glow_clip") as CMlFrame);
+  declare CMlQuad Glow <=> (Page.GetFirstChild("inv_glow") as CMlQuad);
+  declare Real GlowOp = 0.;
   declare Integer LastTick = 0;
   while (True) {
     yield;
+    if (GlowClip != Null && Glow != Null) {
+      declare Real W = GlowClip.Size.X;
+      declare Real H = GlowClip.Size.Y;
+      if (W <= 0.) W = GlowClip.ClipWindowSize.X;
+      if (H <= 0.) H = GlowClip.ClipWindowSize.Y;
+      declare Real RelX = MouseX - GlowClip.AbsolutePosition_V3.X;
+      declare Real RelY = MouseY - GlowClip.AbsolutePosition_V3.Y;
+      declare Boolean Inside = RelX >= -2. && RelX <= W + 2. && RelY <= 2. && RelY >= -(H + 2.);
+      if (Inside) {
+        declare Real TargetX = RelX;
+        if (TargetX < 2.) TargetX = 2.;
+        if (TargetX > W - 2.) TargetX = W - 2.;
+        declare Real TargetY = RelY;
+        if (TargetY > -2.) TargetY = -2.;
+        if (TargetY < -(H - 2.)) TargetY = -(H - 2.);
+        declare Vec2 Cur = Glow.RelativePosition_V3;
+        Glow.RelativePosition_V3 = <Cur.X + (TargetX - Cur.X) * 0.25, Cur.Y + (TargetY - Cur.Y) * 0.25>;
+        GlowOp += (0.20 - GlowOp) * 0.20;
+      } else {
+        GlowOp += (0. - GlowOp) * 0.16;
+      }
+      if (GlowOp < 0.004) GlowOp = 0.;
+      Glow.Opacity = GlowOp;
+    }
     if (Now - LastTick >= 1000) {
       LastTick = Now;
       if (ClockLabel != Null && TL::Length(CurrentLocalDateText) >= 19) {
@@ -28,12 +64,13 @@ main() {
   }
 }
 `;
+}
 
 export function renderServerInfoWidget(view: ServerInfoWidgetView): ManiaLinkNode {
-  const { width, height, theme, assetsBaseUrl, moveMode } = view.placement;
+  const { posX, posY, width, height, theme, assetsBaseUrl, moveMode, animEpoch = 1 } = view.placement;
 
   return (
-    <MovableFrame placement={view.placement}>
+    <MovableFrame placement={view.placement} hasCustomScript>
       <RoundedCard width={width} height={height} theme={theme} assetsBaseUrl={assetsBaseUrl}>
         <BrandIcon
           name="server"
@@ -118,7 +155,7 @@ export function renderServerInfoWidget(view: ServerInfoWidgetView): ManiaLinkNod
           textfont="RajdhaniMono"
         />
       </RoundedCard>
-      {moveMode ? null : <script>{CLOCK_SCRIPT}</script>}
+      {moveMode ? null : <script>{buildClockScript(posX, posY, animEpoch)}</script>}
     </MovableFrame>
   );
 }

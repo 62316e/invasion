@@ -93,6 +93,7 @@ export function createInvasionOrchestrator(
 
   const servers = new Map<string, ServerRuntime>();
   const services = new Map<string, unknown>();
+  const lastPluginAlertAt = new Map<string, number>();
   const statusContributors: ((serverId: string) => ServerStatusExtension)[] = [];
   const loadedPlugins: string[] = [];
   const assetsDir = resolve(import.meta.dir, "../../assets");
@@ -104,14 +105,31 @@ export function createInvasionOrchestrator(
     services.set("mania-exchange", options.maniaExchange);
   }
 
-  const getAssetsBaseUrl = (): string | undefined => {
+  const isLoopbackHost = (h: string): boolean => {
+    const lower = h.trim().toLowerCase();
+    return lower === "127.0.0.1" || lower === "localhost" || lower === "::1";
+  };
+
+  const getAssetsBaseUrl = (serverId?: string): string | undefined => {
     if (config.statusHttp?.publicUrl) {
       return `${config.statusHttp.publicUrl}/assets`;
     }
-    if (statusHttp) {
+    if (!statusHttp) {
+      return undefined;
+    }
+    const httpHost = config.statusHttp?.host ?? "127.0.0.1";
+    if (!isLoopbackHost(httpHost)) {
       return `${statusHttp.url}/assets`;
     }
-    return undefined;
+    if (serverId) {
+      const srv = servers.get(serverId);
+      if (srv && !isLoopbackHost(srv.config.host)) {
+        return undefined;
+      }
+    } else if ([...servers.values()].some((srv) => !isLoopbackHost(srv.config.host))) {
+      return undefined;
+    }
+    return `${statusHttp.url}/assets`;
   };
 
   const hudController = createHudController({
@@ -192,16 +210,59 @@ export function createInvasionOrchestrator(
     getTheme,
     formatPlayer(serverId: string, login: string, resetColor?: string): string {
       const t = getTheme(serverId);
-      return formatPlayerName(players, serverId, login, resetColor ?? t.chat.text);
+      return formatPlayerName(players, serverId, login, resetColor ?? t.chat.text, t.chat.text);
     },
     formatMap(name: string, resetColor?: string): string {
-      return formatMapName(name, resetColor ?? theme.resolve().chat.text);
+      const textColor = theme.resolve().chat.text;
+      return formatMapName(name, resetColor ?? textColor, textColor);
     },
     hasPermission(serverId: string, login: string, permission: string): boolean {
       if (globalSuperAdmins.has(login) || serverSuperAdmins.get(serverId)?.has(login)) {
         return true;
       }
       return adminGroups.hasPermission(serverId, login, permission);
+    },
+    async reportPluginError(serverId, pluginName, message, notifyOpts): Promise<void> {
+      const level = notifyOpts?.level ?? "error";
+      const errDetail = notifyOpts?.error !== undefined ? String(notifyOpts.error) : undefined;
+      if (level === "warn") {
+        logger.warn(message, { serverId, plugin: pluginName, ...(errDetail ? { error: errDetail } : {}) });
+      } else {
+        logger.error(message, { serverId, plugin: pluginName, ...(errDetail ? { error: errDetail } : {}) });
+      }
+      const srv = servers.get(serverId);
+      if (!srv || srv.snapshot().state !== "connected") {
+        return;
+      }
+      const cooldownMs = notifyOpts?.cooldownMs ?? 60000;
+      const key = `${serverId}:${pluginName}:${message}`;
+      const now = Date.now();
+      const prev = lastPluginAlertAt.get(key) ?? 0;
+      if (cooldownMs > 0 && now - prev < cooldownMs) {
+        return;
+      }
+      lastPluginAlertAt.set(key, now);
+      const t = getTheme(serverId);
+      const color = level === "warn" ? t.chat.warning : t.chat.error;
+      const text = `${color}[${pluginName}] ${message}`;
+      try {
+        if (notifyOpts?.adminsOnly) {
+          const online = players.getOnline(serverId);
+          for (const p of online) {
+            if (
+              globalSuperAdmins.has(p.login) ||
+              serverSuperAdmins.get(serverId)?.has(p.login) ||
+              adminGroups.hasPermission(serverId, p.login, "*")
+            ) {
+              await srv.sendChatToLogin(p.login, text);
+            }
+          }
+        } else {
+          await srv.sendChat(text);
+        }
+      } catch (error) {
+        logger.debug("Failed to deliver plugin error chat alert", { serverId, plugin: pluginName, error: String(error) });
+      }
     },
     registerStatusContributor(fn: (serverId: string) => ServerStatusExtension): void {
       statusContributors.push(fn);

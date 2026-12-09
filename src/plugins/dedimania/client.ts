@@ -18,7 +18,7 @@ import type {
   DedimaniaTimeEntry,
 } from "./types.ts";
 
-export const OWNED_TABLES = ["dedimania_pending"] as const;
+export const OWNED_TABLES = ["dedimania_pending", "dedimania_sessions"] as const;
 
 const DEDIMANIA_MIGRATIONS: readonly ModuleMigration[] = [
   {
@@ -40,6 +40,20 @@ const DEDIMANIA_MIGRATIONS: readonly ModuleMigration[] = [
         UNIQUE (server_id, map_uid)
       )`,
       `CREATE INDEX IF NOT EXISTS idx_dedimania_pending_server ON dedimania_pending (server_id, updated_at)`,
+    ],
+  },
+  {
+    version: 2,
+    sql: [
+      `CREATE TABLE IF NOT EXISTS dedimania_sessions (
+        server_id TEXT NOT NULL,
+        login TEXT NOT NULL,
+        endpoint TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        max_rank INTEGER NOT NULL DEFAULT 15,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (server_id, login, endpoint)
+      )`,
     ],
   },
 ];
@@ -135,6 +149,7 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
   }
 
   let sessionId: string | null = null;
+  let lastError: string | null = null;
   let serverMaxRank = 15;
   let currentMapUid: string | null = null;
   let cachedRecords: DedimaniaRecord[] = [];
@@ -149,9 +164,17 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
   const recordSuccess = (): void => {
     consecutiveFailures = 0;
     circuitOpenUntil = 0;
+    lastError = null;
+    if (db && sessionId) {
+      db.execute(
+        `UPDATE dedimania_sessions SET updated_at = ? WHERE server_id = ? AND login = ? AND endpoint = ?`,
+        [Math.floor(Date.now() / 1000), serverId, config.login.toLowerCase(), endpoint]
+      );
+    }
   };
 
   const recordFailure = (reason: string): void => {
+    lastError = reason;
     consecutiveFailures++;
     if (consecutiveFailures >= 3) {
       circuitOpenUntil = Date.now() + circuitCooldownMs;
@@ -349,6 +372,10 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
       return isCircuitOpen();
     },
 
+    get lastError(): string | null {
+      return lastError;
+    },
+
     get serverMaxRank(): number {
       return serverMaxRank;
     },
@@ -358,9 +385,31 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
     },
 
     async openSession(input): Promise<DedimaniaSessionInfo | null> {
+      const normalizedLogin = config.login.toLowerCase();
+      if (db) {
+        const cached = db.queryOne<{ session_id: string; max_rank: number; updated_at: number }>(
+          `SELECT session_id, max_rank, updated_at FROM dedimania_sessions WHERE server_id = ? AND login = ? AND endpoint = ?`,
+          [serverId, normalizedLogin, endpoint]
+        );
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (cached && cached.session_id && nowSec - cached.updated_at < 720) {
+          const check = await executeMulticall("dedimania.CheckSession", [cached.session_id]);
+          if (check === true) {
+            sessionId = cached.session_id;
+            serverMaxRank = cached.max_rank > 0 ? cached.max_rank : 15;
+            db.execute(
+              `UPDATE dedimania_sessions SET updated_at = ? WHERE server_id = ? AND login = ? AND endpoint = ?`,
+              [nowSec, serverId, normalizedLogin, endpoint]
+            );
+            logger.info("Dedimania session resumed from cache", { maxRank: serverMaxRank });
+            return { sessionId: cached.session_id, maxRank: serverMaxRank };
+          }
+        }
+      }
+
       const payload: XmlRpcStruct = {
         Game: input.game ?? "TM2",
-        Login: config.login.toLowerCase(),
+        Login: normalizedLogin,
         Code: config.code,
         Tool: toolName,
         Version: toolVersion,
@@ -378,11 +427,27 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
       const sid = asString(struct.SessionId);
       const errMsg = asString(struct.Error);
       if (!sid) {
+        const cleanErr = errMsg.includes("too many opensession")
+          ? "Rate-limited by Dedimania (too many opensession — auto-retrying shortly)"
+          : errMsg || "Empty SessionId";
+        lastError = cleanErr;
         logger.warn("Dedimania OpenSession rejected", { error: errMsg || "Empty SessionId" });
         return null;
       }
       sessionId = sid;
+      lastError = null;
       serverMaxRank = asNumber(struct.MaxRank, 15);
+      if (db) {
+        db.execute(
+          `INSERT INTO dedimania_sessions (server_id, login, endpoint, session_id, max_rank, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (server_id, login, endpoint) DO UPDATE SET
+             session_id = excluded.session_id,
+             max_rank = excluded.max_rank,
+             updated_at = excluded.updated_at`,
+          [serverId, normalizedLogin, endpoint, sid, serverMaxRank, Math.floor(Date.now() / 1000)]
+        );
+      }
       logger.info("Dedimania session opened", { maxRank: serverMaxRank });
       return { sessionId: sid, maxRank: serverMaxRank };
     },
@@ -395,6 +460,11 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
       const valid = raw === true;
       if (!valid) {
         sessionId = null;
+      } else if (db) {
+        db.execute(
+          `UPDATE dedimania_sessions SET updated_at = ? WHERE server_id = ? AND login = ? AND endpoint = ?`,
+          [Math.floor(Date.now() / 1000), serverId, config.login.toLowerCase(), endpoint]
+        );
       }
       return valid;
     },

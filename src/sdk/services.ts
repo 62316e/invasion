@@ -26,11 +26,22 @@ export interface MxWorldRecord {
   readonly holder: string;
 }
 
+export interface MxRandomOptions {
+  readonly environment?: string;
+  readonly minLengthMs?: number;
+  readonly maxLengthMs?: number;
+  readonly author?: string;
+  readonly minAwards?: number;
+  readonly count?: number;
+}
+
 export interface ManiaExchangeClient {
   getMapById(site: MxSite, mapId: number): Promise<MxMapSummary | null>;
   getMapByUid(site: MxSite, uid: string): Promise<MxMapSummary | null>;
   getWorldRecord(site: MxSite, mapId: number): Promise<MxWorldRecord | null>;
   searchMaps(site: MxSite, query: string, limit?: number): Promise<MxMapSummary[]>;
+  getRandomMaps?(site: MxSite, options?: MxRandomOptions): Promise<MxMapSummary[]>;
+  getMapPackMaps?(site: MxSite, packId: number): Promise<MxMapSummary[]>;
   downloadMap(site: MxSite, mapId: number): Promise<MxDownloadResult>;
 }
 
@@ -65,6 +76,15 @@ export interface JukeboxEntry {
   readonly queuedAt: number;
 }
 
+export interface MapHistoryEntry {
+  readonly id: number;
+  readonly serverId: string;
+  readonly mapUid: string;
+  readonly mapName: string;
+  readonly fileName: string;
+  readonly playedAt: number;
+}
+
 export interface MapStore {
   upsertMaps(
     maps: readonly (DedicatedMapInfo & { readonly nameStripped: string; readonly copperPrice?: number })[],
@@ -76,13 +96,18 @@ export interface MapStore {
   search(query: string, limit?: number): MapRecord[];
   listAll(limit?: number, offset?: number): MapRecord[];
   syncServerPool(serverId: string, uids: readonly string[]): void;
+  removeFromServerPool(serverId: string, uid: string): void;
   getServerPool(serverId: string): MapRecord[];
   enqueueJukebox(serverId: string, entry: Omit<JukeboxEntry, "queuedAt">, now?: number): boolean;
+  prependJukebox(serverId: string, entry: Omit<JukeboxEntry, "queuedAt">, now?: number): boolean;
   dequeueJukebox(serverId: string): JukeboxEntry | null;
   peekJukebox(serverId: string): JukeboxEntry | null;
   removeFromJukebox(serverId: string, requestedBy: string): JukeboxEntry | null;
   clearJukebox(serverId: string): void;
   getJukebox(serverId: string): JukeboxEntry[];
+  getPlayerJukeboxCount(serverId: string, requestedBy: string): number;
+  recordHistory(serverId: string, entry: { readonly mapUid: string; readonly mapName: string; readonly fileName: string }, now?: number): void;
+  getHistory(serverId: string, limit?: number): MapHistoryEntry[];
   parseGbxHeader(data: Uint8Array): GbxMapHeader | null;
 }
 
@@ -129,6 +154,15 @@ export interface ServerRankEntry {
   readonly rankSum: number;
 }
 
+export interface TopSumEntry {
+  readonly rank: number;
+  readonly playerLogin: string;
+  readonly firsts: number;
+  readonly seconds: number;
+  readonly thirds: number;
+  readonly total: number;
+}
+
 export interface LocalRecordStore {
   submit(input: RecordSubmitInput): RecordSubmitResult;
   getMapRecords(mapUid: string, nbLaps: number, limit?: number, scoreType?: RecordScoreType): LocalRecord[];
@@ -136,6 +170,16 @@ export interface LocalRecordStore {
   deleteRecord(mapUid: string, playerLogin: string, nbLaps: number, scoreType?: RecordScoreType): boolean;
   getPlayerRecordCount(playerLogin: string, scoreType?: RecordScoreType): number;
   getServerRankings(mapLaps: ReadonlyMap<string, number>, limit?: number, scoreType?: RecordScoreType): ServerRankEntry[];
+  getTopSums?(mapLaps: ReadonlyMap<string, number>, limit?: number, scoreType?: RecordScoreType): TopSumEntry[];
+  hasAnyRecord?(mapUid: string, playerLogin: string): boolean;
+}
+
+export interface DedimaniaService {
+  getRecords(serverId: string): readonly DedimaniaRecord[];
+  getPlayerRecord(serverId: string, login: string): DedimaniaRecord | null;
+  flushOutbox(serverId: string): Promise<number>;
+  getPlayerKnownUids?(login: string): Promise<ReadonlySet<string>>;
+  getPlayerMapRanks?(login: string): ReadonlyMap<string, number>;
 }
 
 export interface DedimaniaRecord {

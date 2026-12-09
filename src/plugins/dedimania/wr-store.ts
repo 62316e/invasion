@@ -1,6 +1,7 @@
 import type { DatabaseHandle, ModuleMigration, SqlParam } from "../../contracts/index.ts";
+import type { DedimaniaRecord } from "../../sdk/index.ts";
 
-export const OWNED_TABLES = ["dedimania_wr_cache"] as const;
+export const OWNED_TABLES = ["dedimania_wr_cache", "dedimania_map_records"] as const;
 
 const WR_CACHE_MIGRATIONS: readonly ModuleMigration[] = [
   {
@@ -16,6 +17,20 @@ const WR_CACHE_MIGRATIONS: readonly ModuleMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_dedimania_wr_holder ON dedimania_wr_cache (holder_login)`,
     ],
   },
+  {
+    version: 2,
+    sql: [
+      `CREATE TABLE IF NOT EXISTS dedimania_map_records (
+        map_uid TEXT NOT NULL,
+        player_login TEXT NOT NULL,
+        rank INTEGER NOT NULL,
+        best_time INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (map_uid, player_login)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_dedimania_map_records_player ON dedimania_map_records (player_login)`,
+    ],
+  },
 ];
 
 export interface DedimaniaWrLeader {
@@ -27,6 +42,8 @@ export interface DedimaniaWrLeader {
 
 export interface DedimaniaWrStore {
   recordWr(mapUid: string, holderLogin: string, holderNick: string, bestTime: number, now?: number): void;
+  syncMapRecords(mapUid: string, records: readonly DedimaniaRecord[], now?: number): void;
+  getPlayerMapRanks(login: string): Map<string, number>;
   getTopHolders(mapUids?: readonly string[], limit?: number): DedimaniaWrLeader[];
   getPlayerWrCount(login: string, mapUids?: readonly string[]): number;
 }
@@ -56,6 +73,45 @@ export function createDedimaniaWrStore(db: DatabaseHandle): DedimaniaWrStore {
            updated_at = excluded.updated_at`,
         [mapUid, holderLogin, holderNick || holderLogin, Math.floor(bestTime), ts]
       );
+    },
+
+    syncMapRecords(mapUid, records, now): void {
+      if (!mapUid) {
+        return;
+      }
+      const ts = now ?? Math.floor(Date.now() / 1000);
+      db.transaction(() => {
+        db.execute("DELETE FROM dedimania_map_records WHERE map_uid = ?", [mapUid]);
+        for (const rec of records) {
+          if (!rec.login || rec.best <= 0) {
+            continue;
+          }
+          db.execute(
+            `INSERT INTO dedimania_map_records (map_uid, player_login, rank, best_time, updated_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (map_uid, player_login) DO UPDATE SET
+               rank = excluded.rank,
+               best_time = excluded.best_time,
+               updated_at = excluded.updated_at`,
+            [mapUid, rec.login, Math.floor(rec.rank), Math.floor(rec.best), ts]
+          );
+        }
+      });
+    },
+
+    getPlayerMapRanks(login): Map<string, number> {
+      const result = new Map<string, number>();
+      if (!login) {
+        return result;
+      }
+      const rows = db.query<{ map_uid: string; rank: number }>(
+        "SELECT map_uid, rank FROM dedimania_map_records WHERE player_login = ?",
+        [login]
+      );
+      for (const row of rows) {
+        result.set(row.map_uid, Number(row.rank));
+      }
+      return result;
     },
 
     getTopHolders(mapUids, limit = 10): DedimaniaWrLeader[] {

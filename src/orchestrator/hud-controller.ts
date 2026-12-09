@@ -21,7 +21,7 @@ export interface HudControllerDeps {
   readonly settings: SettingsStore;
   readonly theme: ThemeProvider;
   readonly logger: Logger;
-  readonly getAssetsBaseUrl?: () => string | undefined;
+  readonly getAssetsBaseUrl?: (serverId?: string) => string | undefined;
 }
 
 export interface HudController {
@@ -34,15 +34,83 @@ export interface HudController {
   hideServerHud(server: ServerHandle): Promise<void>;
   openWindow(server: ServerHandle, login: string, name: string, node: ManiaLinkNode): Promise<void>;
   closeWindow(server: ServerHandle, login: string): Promise<void>;
-  getAssetsBaseUrl(): string | undefined;
+  getAssetsBaseUrl(serverId?: string): string | undefined;
 }
 
 const DEFAULT_GAME_MODE = "default";
 const WINDOW_PAGE_ID = "inv_window";
 
+const buildModalAnimScript = (animateEntrance: boolean): string => {
+  const entranceBlock = animateEntrance
+    ? `
+  declare CMlFrame ModalRoot <=> (Page.GetFirstChild("inv_modal_root") as CMlFrame);
+  if (ModalRoot != Null) {
+    ModalRoot.RelativePosition_V3 = <0., -2.5>;
+    ModalRoot.RelativeScale = 0.96;
+    AnimMgr.Add(ModalRoot, "<frame pos='0 0' scale='1.' />", 160, CAnimManager::EAnimManagerEasing::CubicOut);
+  }`
+    : "";
+  return `
+main() {${entranceBlock}
+  declare CMlFrame GlowClip <=> (Page.GetFirstChild("inv_glow_clip") as CMlFrame);
+  declare CMlQuad Glow <=> (Page.GetFirstChild("inv_glow") as CMlQuad);
+  declare Real GlowOp = 0.;
+  while (True) {
+    yield;
+    if (GlowClip != Null && Glow != Null) {
+      declare Real W = GlowClip.Size.X;
+      declare Real H = GlowClip.Size.Y;
+      if (W <= 0.) W = GlowClip.ClipWindowSize.X;
+      if (H <= 0.) H = GlowClip.ClipWindowSize.Y;
+      declare Real RelX = MouseX - GlowClip.AbsolutePosition_V3.X;
+      declare Real RelY = MouseY - GlowClip.AbsolutePosition_V3.Y;
+      declare Boolean Inside = RelX >= -2. && RelX <= W + 2. && RelY <= 2. && RelY >= -(H + 2.);
+      if (Inside) {
+        declare Real TargetX = RelX;
+        if (TargetX < 2.) TargetX = 2.;
+        if (TargetX > W - 2.) TargetX = W - 2.;
+        declare Real TargetY = RelY;
+        if (TargetY > -2.) TargetY = -2.;
+        if (TargetY < -(H - 2.)) TargetY = -(H - 2.);
+        declare Vec2 Cur = Glow.RelativePosition_V3;
+        Glow.RelativePosition_V3 = <Cur.X + (TargetX - Cur.X) * 0.25, Cur.Y + (TargetY - Cur.Y) * 0.25>;
+        GlowOp += (0.20 - GlowOp) * 0.20;
+      } else {
+        GlowOp += (0. - GlowOp) * 0.16;
+      }
+      if (GlowOp < 0.004) GlowOp = 0.;
+      Glow.Opacity = GlowOp;
+    }
+    foreach (Event in PendingEvents) {
+      if (Event.Control != Null && Event.Control.HasClass("inv_btn")) {
+        if (Event.Type == CMlScriptEvent::Type::MouseOver) {
+          AnimMgr.Add(Event.Control, "<quad opacity='0.95' />", 100, CAnimManager::EAnimManagerEasing::QuadOut);
+        } else if (Event.Type == CMlScriptEvent::Type::MouseOut) {
+          AnimMgr.Add(Event.Control, "<quad opacity='0.56' />", 120, CAnimManager::EAnimManagerEasing::QuadOut);
+        }
+      }
+    }
+  }
+}
+`;
+};
+
 export function createHudController(deps: HudControllerDeps): HudController {
   const { hud, manialink, players, settings, theme, logger, getAssetsBaseUrl } = deps;
   const registry = new Map<string, PluginWidgetDescriptor<ServerHandle>>();
+  const epochByServer = new Map<string, { key: string; epoch: number }>();
+  const openWindowByPlayer = new Map<string, string>();
+
+  const resolveAnimEpoch = (serverId: string, phase: string, mapUid: string | null): number => {
+    const key = `${phase}:${mapUid ?? ""}`;
+    const prev = epochByServer.get(serverId);
+    if (prev && prev.key === key) {
+      return prev.epoch;
+    }
+    const nextEpoch = Math.max((prev?.epoch ?? 0) + 1, Date.now() % 100000000);
+    epochByServer.set(serverId, { key, epoch: nextEpoch });
+    return nextEpoch;
+  };
 
   const renderPlayerHud = async (server: ServerHandle, login: string, force = false): Promise<void> => {
     const snap = server.snapshot();
@@ -52,7 +120,8 @@ export function createHudController(deps: HudControllerDeps): HudController {
 
     const moveMode = hud.isMoveMode(server.id, login);
     const resolvedTheme = resolveServerTheme(settings, theme, server.id);
-    const assetsBaseUrl = getAssetsBaseUrl?.();
+    const assetsBaseUrl = getAssetsBaseUrl?.(server.id);
+    const animEpoch = resolveAnimEpoch(server.id, snap.phase, snap.currentMap?.uid ?? null);
     const pagesToSend: ManiaLinkPageSpec[] = [];
     const hideXmls: string[] = [];
 
@@ -74,6 +143,7 @@ export function createHudController(deps: HudControllerDeps): HudController {
             savePositionAction: `inv:hud:save:${descriptor.id}`,
             theme: resolvedTheme,
             assetsBaseUrl,
+            animEpoch,
           };
         }
       } else if (isActivePhase && descriptor.fixedLayout) {
@@ -87,6 +157,7 @@ export function createHudController(deps: HudControllerDeps): HudController {
           savePositionAction: `inv:hud:save:${descriptor.id}`,
           theme: resolvedTheme,
           assetsBaseUrl,
+          animEpoch,
         };
       }
 
@@ -148,15 +219,41 @@ export function createHudController(deps: HudControllerDeps): HudController {
 
   const hideServerHud = async (server: ServerHandle): Promise<void> => {
     manialink.clearCache(server.id);
+    for (const key of openWindowByPlayer.keys()) {
+      if (key.startsWith(`${server.id}:`)) {
+        openWindowByPlayer.delete(key);
+      }
+    }
     await server.hideAllManiaLinks();
   };
 
   const openWindow = async (server: ServerHandle, login: string, name: string, node: ManiaLinkNode): Promise<void> => {
-    const xml = manialink.renderPage({ id: WINDOW_PAGE_ID, name, node });
+    const key = `${server.id}:${login}`;
+    const shouldAnimate = openWindowByPlayer.get(key) !== name;
+    openWindowByPlayer.set(key, name);
+    const animatedNode: ManiaLinkNode = {
+      kind: "fragment",
+      children: [
+        {
+          kind: "element",
+          tag: "frame",
+          props: { id: "inv_modal_root", pos: "0 0" },
+          children: [node],
+        },
+        {
+          kind: "element",
+          tag: "script",
+          props: {},
+          children: [buildModalAnimScript(shouldAnimate)],
+        },
+      ],
+    };
+    const xml = manialink.renderPage({ id: WINDOW_PAGE_ID, name, node: animatedNode });
     await server.sendManiaLinkToLogin(login, xml);
   };
 
   const closeWindow = async (server: ServerHandle, login: string): Promise<void> => {
+    openWindowByPlayer.delete(`${server.id}:${login}`);
     await server.sendManiaLinkToLogin(login, manialink.renderHide(WINDOW_PAGE_ID));
   };
 
@@ -176,6 +273,6 @@ export function createHudController(deps: HudControllerDeps): HudController {
     hideServerHud,
     openWindow,
     closeWindow,
-    getAssetsBaseUrl: () => getAssetsBaseUrl?.(),
+    getAssetsBaseUrl: (serverId?: string) => getAssetsBaseUrl?.(serverId),
   };
 }

@@ -1,4 +1,5 @@
 import type { DedicatedMapInfo, RecordRowView } from "../../contracts/index.ts";
+import { PERMISSIONS } from "../../modules/admin-groups/index.ts";
 import {
   definePlugin,
   formatRaceTime,
@@ -70,6 +71,42 @@ export const dedimaniaPlugin = definePlugin({
       getCachedRecords(serverId: string): readonly DedimaniaRecord[] {
         return stateByServer.get(serverId)?.client.getCachedRecords() ?? [];
       },
+      getRecords(serverId: string): readonly DedimaniaRecord[] {
+        return stateByServer.get(serverId)?.client.getCachedRecords() ?? [];
+      },
+      getPlayerRecord(serverId: string, login: string): DedimaniaRecord | null {
+        const list = stateByServer.get(serverId)?.client.getCachedRecords() ?? [];
+        return list.find((r) => r.login === login) ?? null;
+      },
+      async flushOutbox(serverId: string): Promise<number> {
+        const st = stateByServer.get(serverId);
+        if (!st) return 0;
+        const before = st.client.getPendingCount();
+        await st.client.flushPending();
+        return Math.max(0, before - st.client.getPendingCount());
+      },
+      async getPlayerKnownUids(login: string): Promise<ReadonlySet<string>> {
+        const set = new Set<string>(wrStore.getPlayerMapRanks(login).keys());
+        const web = await fetchWebStats(login);
+        if (web) {
+          for (const uid of web.mapUids) {
+            set.add(uid);
+          }
+        }
+        return set;
+      },
+      getPlayerMapRanks(login: string): ReadonlyMap<string, number> {
+        const ranks = wrStore.getPlayerMapRanks(login);
+        for (const st of stateByServer.values()) {
+          const mapUid = st.client.currentMapUid;
+          if (!mapUid) continue;
+          const liveRec = st.client.getCachedRecords().find((r) => r.login === login);
+          if (liveRec) {
+            ranks.set(mapUid, liveRec.rank);
+          }
+        }
+        return ranks;
+      },
     });
 
     sdk.registerStatusContributor((serverId) => {
@@ -121,6 +158,13 @@ export const dedimaniaPlugin = definePlugin({
               recovered,
             });
           }
+        } else {
+          await sdk.reportPluginError(
+            server.id,
+            "dedimania",
+            st.client.lastError ?? "Failed to open Dedimania session (auto-retrying)",
+            { level: "warn", cooldownMs: 120000 }
+          );
         }
       }
       if (!st.client.isOpen) {
@@ -140,6 +184,7 @@ export const dedimaniaPlugin = definePlugin({
         server: buildServerPayload(server),
         players: buildPlayersPayload(server.id),
       });
+      wrStore.syncMapRecords(map.uid, fetched);
       if (fetched[0]) {
         wrStore.recordWr(map.uid, fetched[0].login, fetched[0].nickName, fetched[0].best);
       }
@@ -202,7 +247,22 @@ export const dedimaniaPlugin = definePlugin({
       if (!st.keepaliveTimer) {
         st.keepaliveTimer = setInterval(() => {
           const snap = server.snapshot();
-          if (!snap.currentMap || !st.client.isOpen) {
+          if (!snap.currentMap) {
+            return;
+          }
+          if (!st.client.isOpen) {
+            void refreshForCurrentMap(server, st)
+              .then(async () => {
+                if (st.client.isOpen) {
+                  await sdk.hud.renderServer(server);
+                }
+              })
+              .catch((error) => {
+                sdk.logger.warn("Dedimania reconnect retry failed", {
+                  serverId: server.id,
+                  error: String(error),
+                });
+              });
             return;
           }
           void st.client
@@ -286,6 +346,9 @@ export const dedimaniaPlugin = definePlugin({
         checkpoints,
       });
 
+      if (dediResult) {
+        wrStore.syncMapRecords(map.uid, st.client.getCachedRecords());
+      }
       if (dediResult && dediResult.rank === 1) {
         wrStore.recordWr(map.uid, login, nickname, timeMs);
         try {
@@ -411,16 +474,23 @@ export const dedimaniaPlugin = definePlugin({
       phases: ["race"],
       managedByHudStore: true,
       render({ runtime, login, placement, theme }) {
-        if (!stateByServer.has(runtime.id)) {
+        const st = stateByServer.get(runtime.id);
+        if (!st) {
           return null;
         }
         const allDedi = buildRows(runtime.id, login, 100);
+        const emptyText = !st.client.isOpen
+          ? st.client.lastError
+            ? "Dedimania offline"
+            : "Connecting..."
+          : "No records yet";
         return renderRecordsCard({
           widgetId: "dedimania",
           title: "DEDIMANIA",
           accentColor: sdk.theme.withAlpha(theme.hex.recordDedi, "dd"),
           highlightColor: sdk.theme.withAlpha(theme.hex.accent, "55"),
           rows: selectVisibleRecords(allDedi, login, 12, 3),
+          emptyText,
           openWindowAction: "inv:win:dedi:1",
           placement,
         });
@@ -454,7 +524,7 @@ export const dedimaniaPlugin = definePlugin({
         const summary = records
           .map(
             (r) =>
-              `${t.chat.recordDedi}#${r.rank} $fff${r.nickName}$z$s ${t.chat.muted}(${t.chat.text}${formatRaceTime(r.best)}${t.chat.muted})`
+              `${t.chat.recordDedi}#${r.rank} ${t.chat.text}${r.nickName}$z$s ${t.chat.muted}(${t.chat.text}${formatRaceTime(r.best)}${t.chat.muted})`
           )
           .join(` ${t.chat.muted}| `);
         await cmd.reply(`${t.chat.recordDedi}Dedimania${t.chat.text}: ${summary}`);
@@ -478,7 +548,7 @@ export const dedimaniaPlugin = definePlugin({
         const summary = leaders
           .map(
             (entry) =>
-              `${t.chat.recordDedi}${entry.rank}. $fff${entry.nickname}$z$s ${t.chat.muted}(${t.chat.text}${entry.count} WR${t.chat.muted})`
+              `${t.chat.recordDedi}${entry.rank}. ${t.chat.text}${entry.nickname}$z$s ${t.chat.muted}(${t.chat.text}${entry.count} WR${t.chat.muted})`
           )
           .join(` ${t.chat.muted}| `);
         await cmd.reply(`${t.chat.recordDedi}Server Dedi #1 Leaders${t.chat.text}: ${summary}`);
@@ -491,6 +561,7 @@ export const dedimaniaPlugin = definePlugin({
       async execute(cmd) {
         const t = sdk.getTheme(cmd.serverId);
         const target = (cmd.args[0] ?? cmd.login).trim();
+        await cmd.reply(`${t.chat.info}Fetching Dedimania stats for ${target}...`);
         const maps = sdk.services.get<MapStore>("maps");
         const poolUids = maps?.getServerPool(cmd.serverId).map((m) => m.uid);
         const serverWrs = wrStore.getPlayerWrCount(target, poolUids && poolUids.length > 0 ? poolUids : undefined);
@@ -504,6 +575,86 @@ export const dedimaniaPlugin = definePlugin({
         }
         await cmd.reply(
           `${t.chat.recordDedi}Dedimania Stats${t.chat.text} (${label}): ${t.chat.accent}${serverWrs} WR${t.chat.text} on this server's cached maps ${t.chat.muted}(global web stats unavailable)`
+        );
+      },
+    });
+
+    sdk.chat.register({
+      name: "dedicps",
+      summary: "Show Dedimania checkpoint times or diff against your Dedi PB (/dedicps [rank])",
+      async execute(cmd) {
+        const t = sdk.getTheme(cmd.serverId);
+        const st = stateByServer.get(cmd.serverId);
+        if (!st) {
+          await cmd.reply(`${t.chat.warning}Dedimania is not enabled on this server.`);
+          return;
+        }
+        const targetRank = Math.max(1, Number.parseInt(cmd.args[0] ?? "1", 10) || 1);
+        const all = st.client.getCachedRecords();
+        const target = all[targetRank - 1];
+        if (!target || target.checkpoints.length === 0) {
+          await cmd.reply(`${t.chat.muted}No Dedimania checkpoint data for rank #${targetRank}.`);
+          return;
+        }
+        const mine = all.find((r) => r.login === cmd.login);
+        const parts = target.checkpoints.slice(0, 12).map((cp, idx) => {
+          const myCp = mine?.checkpoints[idx];
+          if (myCp !== undefined && mine?.login !== target.login) {
+            const diff = myCp - cp;
+            const sign = diff < 0 ? "-" : "+";
+            const color = diff <= 0 ? t.chat.success : t.chat.error;
+            return `${t.chat.muted}CP${idx + 1}:${color}${sign}${formatRaceTime(Math.abs(diff))}`;
+          }
+          return `${t.chat.muted}CP${idx + 1}:${t.chat.text}${formatRaceTime(cp)}`;
+        });
+        await cmd.reply(`${t.chat.recordDedi}Dedi #${target.rank} CPs${t.chat.text}: ${parts.join(" ")}`);
+      },
+    });
+
+    sdk.chat.register({
+      name: "dediseccps",
+      summary: "Show Dedimania sector-by-sector times (/dediseccps [rank])",
+      async execute(cmd) {
+        const t = sdk.getTheme(cmd.serverId);
+        const st = stateByServer.get(cmd.serverId);
+        if (!st) {
+          await cmd.reply(`${t.chat.warning}Dedimania is not enabled on this server.`);
+          return;
+        }
+        const targetRank = Math.max(1, Number.parseInt(cmd.args[0] ?? "1", 10) || 1);
+        const target = st.client.getCachedRecords()[targetRank - 1];
+        if (!target || target.checkpoints.length === 0) {
+          await cmd.reply(`${t.chat.muted}No Dedimania sector data for rank #${targetRank}.`);
+          return;
+        }
+        const sectors = target.checkpoints.slice(0, 12).map((cp, idx) => {
+          const prev = idx === 0 ? 0 : (target.checkpoints[idx - 1] ?? 0);
+          return `${t.chat.muted}S${idx + 1}:${t.chat.text}${formatRaceTime(Math.max(0, cp - prev))}`;
+        });
+        await cmd.reply(`${t.chat.recordDedi}Dedi #${target.rank} Sectors${t.chat.text}: ${sectors.join(" ")}`);
+      },
+    });
+
+    sdk.chat.register({
+      name: "savededi",
+      adminShortcut: true,
+      summary: "Manually flush pending Dedimania outbox submissions",
+      async execute(cmd) {
+        const t = sdk.getTheme(cmd.serverId);
+        if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.SETTINGS_EDIT)) {
+          await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.SETTINGS_EDIT}).`);
+          return;
+        }
+        const st = stateByServer.get(cmd.serverId);
+        if (!st) {
+          await cmd.reply(`${t.chat.warning}Dedimania is not enabled on this server.`);
+          return;
+        }
+        const before = st.client.getPendingCount();
+        await st.client.flushPending();
+        const after = st.client.getPendingCount();
+        await cmd.reply(
+          `${t.chat.success}Dedimania outbox flushed: ${before - after} submitted, ${after} pending.`
         );
       },
     });

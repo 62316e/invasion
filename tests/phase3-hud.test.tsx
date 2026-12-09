@@ -268,8 +268,8 @@ describe("widgets and orchestrator HUD integration", () => {
       }),
     });
     expect(cpXml).toContain(`pos="0 0"`);
-    expect(cpXml).toContain(`pos="35.5 0"`);
-    expect(cpXml).toContain(`size="34 6"`);
+    expect(cpXml).toContain(`pos="29.6 0"`);
+    expect(cpXml).toContain(`size="28.5 4.5"`);
     expect(cpXml).not.toContain(`size="214 14"`);
 
     const tmServer = new MockDedicatedServer({

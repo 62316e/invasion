@@ -74,29 +74,32 @@ export function renderWishesWindow(view: WishWindowView): ManiaLinkNode {
             return (
               <frame pos={`2.6 ${y}`} z-index={2}>
                 <label
-                  pos={`1.6 ${midY}`}
+                  pos={`5.4 ${midY}`}
                   z-index={1}
-                  size="8 4.0"
+                  size="5.0 4.0"
+                  halign="right"
                   valign="center2"
-                  text={`${theme.chat.accent}${row.index}.`}
-                  textsize={1.1}
+                  style={BRAND_UI.fontStyle}
+                  text={`${theme.chat.text}${row.index}.`}
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
-                  pos={`10 ${midY}`}
+                  pos={`7.0 ${midY}`}
                   z-index={1}
                   size="14 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={`${theme.chat.info}#${row.mxId}`}
-                  textsize={1.05}
-                  textfont="RajdhaniMono"
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
-                  pos={`25 ${midY}`}
+                  pos={`22 ${midY}`}
                   z-index={1}
-                  size="44 4.0"
+                  size="47 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={row.mapName}
-                  textsize={1.1}
+                  textsize={BRAND_UI.bodyTextSize}
                   textcolor={theme.hex.text}
                 />
                 <label
@@ -104,8 +107,9 @@ export function renderWishesWindow(view: WishWindowView): ManiaLinkNode {
                   z-index={1}
                   size="24 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={`${theme.chat.muted}${row.requestedBy}`}
-                  textsize={1.0}
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 {row.approveAction ? (
                   <ActionButton

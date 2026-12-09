@@ -68,15 +68,23 @@ export const menuPlugin = definePlugin({
       return sdk.hasPermission(serverId, login, perm);
     };
 
+    const playersViewState = new Map<string, { page: number; fromAdmin: boolean }>();
+
     const openPlayersWindow = async (
       server: ServerHandle,
       login: string,
-      page = 1,
-      fromAdmin = false
+      page?: number,
+      fromAdmin?: boolean
     ): Promise<void> => {
+      const stateKey = `${server.id}:${login}`;
+      const prev = playersViewState.get(stateKey);
+      const nextFromAdmin = fromAdmin ?? prev?.fromAdmin ?? false;
+      const requestedPage = page ?? prev?.page ?? 1;
+
       const online = sdk.players.getOnline(server.id);
       const totalPages = Math.max(1, Math.ceil(online.length / PAGE_SIZE));
-      const currentPage = Math.max(1, Math.min(totalPages, page));
+      const currentPage = Math.max(1, Math.min(totalPages, requestedPage));
+      playersViewState.set(stateKey, { page: currentPage, fromAdmin: nextFromAdmin });
       const start = (currentPage - 1) * PAGE_SIZE;
 
       const allowSpec = canAdmin(server.id, login, PERMISSIONS.PLAYER_FORCE_SPEC);
@@ -85,17 +93,38 @@ export const menuPlugin = definePlugin({
       const allowKick = canAdmin(server.id, login, PERMISSIONS.PLAYER_KICK);
       const allowBan = canAdmin(server.id, login, PERMISSIONS.PLAYER_BAN);
 
-      const rows = online.slice(start, start + PAGE_SIZE).map((p, idx) => ({
-        index: start + idx + 1,
-        login: p.login,
-        nickname: p.nickname,
-        isSpectator: p.isSpectator,
-        specAction: allowSpec ? `inv:menu:spec:${p.login}` : undefined,
-        muteAction: allowMute ? `inv:menu:mute:${p.login}` : undefined,
-        warnAction: allowWarn && p.login !== login ? `inv:menu:warn:${p.login}` : undefined,
-        kickAction: allowKick && p.login !== login ? `inv:menu:kick:${p.login}` : undefined,
-        banAction: allowBan && p.login !== login ? `inv:menu:ban:${p.login}` : undefined,
-      }));
+      let mutedSet = new Set<string>();
+      if (allowMute) {
+        try {
+          mutedSet = new Set(await server.getIgnoreList());
+        } catch (error) {
+          sdk.logger.debug("GetIgnoreList skipped in PlayersWindow", { serverId: server.id, error: String(error) });
+        }
+      }
+
+      const rows = online.slice(start, start + PAGE_SIZE).map((p, idx) => {
+        const isMuted = mutedSet.has(p.login);
+        return {
+          index: start + idx + 1,
+          login: p.login,
+          nickname: p.nickname,
+          isSpectator: p.isSpectator,
+          isMuted,
+          specAction: allowSpec
+            ? p.isSpectator
+              ? `inv:menu:play:${p.login}`
+              : `inv:menu:spec:${p.login}`
+            : undefined,
+          muteAction: allowMute
+            ? isMuted
+              ? `inv:menu:unmute_p:${p.login}`
+              : `inv:menu:mute:${p.login}`
+            : undefined,
+          warnAction: allowWarn && p.login !== login ? `inv:menu:warn:${p.login}` : undefined,
+          kickAction: allowKick && p.login !== login ? `inv:menu:kick:${p.login}` : undefined,
+          banAction: allowBan && p.login !== login ? `inv:menu:ban:${p.login}` : undefined,
+        };
+      });
 
       const node = renderPlayersWindow({
         title: `Online Players (${online.length})`,
@@ -105,7 +134,7 @@ export const menuPlugin = definePlugin({
         page: currentPage,
         totalPages,
         closeAction: "inv:win:close",
-        backAction: fromAdmin && isExplicitAdmin(server.id, login) ? "inv:menu:admin" : undefined,
+        backAction: nextFromAdmin && isExplicitAdmin(server.id, login) ? "inv:menu:admin" : undefined,
         prevAction: currentPage > 1 ? `inv:menu:players:${currentPage - 1}` : undefined,
         nextAction: currentPage < totalPages ? `inv:menu:players:${currentPage + 1}` : undefined,
       });
@@ -490,11 +519,13 @@ export const menuPlugin = definePlugin({
       if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.PLAYER_WARN)) return;
       const target = actionCtx.action.slice("inv:menu:warn:".length);
       const t = sdk.getTheme(actionCtx.serverId);
-      await server.sendChatToLogin(target, `${t.chat.warning}[WARNING] ${t.chat.text}Please follow the server rules.`);
+      const reason = "Please follow the server rules.";
+      await server.sendNoticeToLogin(target, `${t.chat.warning}WARNING: ${t.chat.text}${reason}`, actionCtx.login, 2);
+      await server.sendChatToLogin(target, `${t.chat.warning}[WARNING] ${t.chat.text}${reason}`);
       await server.sendChat(
         `Admin ${sdk.formatPlayer(actionCtx.serverId, actionCtx.login)} warned ${sdk.formatPlayer(actionCtx.serverId, target)}.`
       );
-      await openPlayersWindow(server, actionCtx.login, 1, true);
+      await openPlayersWindow(server, actionCtx.login);
     });
 
     sdk.manialink.registerActionPrefix("inv:menu:ban:", async (actionCtx) => {
@@ -543,11 +574,37 @@ export const menuPlugin = definePlugin({
       const server = sdk.servers.get(actionCtx.serverId);
       if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.PLAYER_FORCE_SPEC)) return;
       const target = actionCtx.action.slice("inv:menu:spec:".length);
+      const existing = sdk.players.getOnlinePlayer(actionCtx.serverId, target);
+      if (existing?.isSpectator) {
+        return;
+      }
       await server.forceSpectator(target, 1);
+      if (existing) {
+        sdk.players.trackOnline(actionCtx.serverId, { ...existing, isSpectator: true });
+      }
       await server.sendChat(
         `Admin ${sdk.formatPlayer(actionCtx.serverId, actionCtx.login)} moved ${sdk.formatPlayer(actionCtx.serverId, target)} to spectators.`
       );
-      await openPlayersWindow(server, actionCtx.login, 1);
+      await openPlayersWindow(server, actionCtx.login);
+    });
+
+    sdk.manialink.registerActionPrefix("inv:menu:play:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.PLAYER_FORCE_SPEC)) return;
+      const target = actionCtx.action.slice("inv:menu:play:".length);
+      const existing = sdk.players.getOnlinePlayer(actionCtx.serverId, target);
+      if (existing && !existing.isSpectator) {
+        return;
+      }
+      await server.forceSpectator(target, 2);
+      await server.forceSpectator(target, 0);
+      if (existing) {
+        sdk.players.trackOnline(actionCtx.serverId, { ...existing, isSpectator: false });
+      }
+      await server.sendChat(
+        `Admin ${sdk.formatPlayer(actionCtx.serverId, actionCtx.login)} moved ${sdk.formatPlayer(actionCtx.serverId, target)} to players.`
+      );
+      await openPlayersWindow(server, actionCtx.login);
     });
 
     sdk.manialink.registerActionPrefix("inv:menu:mute:", async (actionCtx) => {
@@ -558,7 +615,18 @@ export const menuPlugin = definePlugin({
       await server.sendChat(
         `Admin ${sdk.formatPlayer(actionCtx.serverId, actionCtx.login)} muted ${sdk.formatPlayer(actionCtx.serverId, target)}.`
       );
-      await openPlayersWindow(server, actionCtx.login, 1);
+      await openPlayersWindow(server, actionCtx.login);
+    });
+
+    sdk.manialink.registerActionPrefix("inv:menu:unmute_p:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.PLAYER_MUTE)) return;
+      const target = actionCtx.action.slice("inv:menu:unmute_p:".length);
+      await server.unmutePlayer(target);
+      await server.sendChat(
+        `Admin ${sdk.formatPlayer(actionCtx.serverId, actionCtx.login)} unmuted ${sdk.formatPlayer(actionCtx.serverId, target)}.`
+      );
+      await openPlayersWindow(server, actionCtx.login);
     });
 
     sdk.manialink.registerActionPrefix("inv:menu:kick:", async (actionCtx) => {
@@ -569,7 +637,7 @@ export const menuPlugin = definePlugin({
       await server.sendChat(
         `Admin ${sdk.formatPlayer(actionCtx.serverId, actionCtx.login)} kicked ${sdk.formatPlayer(actionCtx.serverId, target)}.`
       );
-      await openPlayersWindow(server, actionCtx.login, 1);
+      await openPlayersWindow(server, actionCtx.login);
     });
 
     sdk.manialink.registerActionPrefix("inv:menu:act:", async (actionCtx) => {

@@ -67,7 +67,7 @@ export const karmaPlugin = definePlugin({
       },
     });
 
-    const castKarma = async (serverId: string, login: string, rating: 1 | -1): Promise<void> => {
+    const castKarma = async (serverId: string, login: string, rating: 1 | -1, fromChat = false): Promise<void> => {
       const server = sdk.servers.get(serverId);
       const map = server?.snapshot().currentMap;
       if (!server || !map) return;
@@ -75,7 +75,9 @@ export const karmaPlugin = definePlugin({
       const prevVote = mapRatings.getPlayerVote(map.uid, login);
       const badge = rating > 0 ? `${t.chat.success}++` : `${t.chat.error}--`;
       if (prevVote === rating) {
-        await server.sendChatToLogin(login, `${t.chat.muted}You already rated this map ${badge}${t.chat.muted}.`);
+        if (fromChat) {
+          await server.sendChatToLogin(login, `${t.chat.muted}You already rated this map ${badge}${t.chat.muted}.`);
+        }
         return;
       }
       const summary = mapRatings.vote(map.uid, login, rating);
@@ -99,7 +101,7 @@ export const karmaPlugin = definePlugin({
       aliases: ["+++", "like"],
       summary: "Upvote the current map",
       async execute(cmd) {
-        await castKarma(cmd.serverId, cmd.login, 1);
+        await castKarma(cmd.serverId, cmd.login, 1, true);
       },
     });
 
@@ -108,7 +110,7 @@ export const karmaPlugin = definePlugin({
       aliases: ["---", "dislike"],
       summary: "Downvote the current map",
       async execute(cmd) {
-        await castKarma(cmd.serverId, cmd.login, -1);
+        await castKarma(cmd.serverId, cmd.login, -1, true);
       },
     });
 

@@ -67,7 +67,7 @@ export function renderKarmaWidget(view: KarmaWidgetView): ManiaLinkNode {
           iconColorHex={view.playerVote === -1 ? theme.hex.muted : theme.hex.success}
           theme={theme}
           assetsBaseUrl={assetsBaseUrl}
-          action={view.upvoteAction}
+          action={view.playerVote === 1 ? undefined : view.upvoteAction}
           active={view.playerVote === 1}
         />
         <ActionButton
@@ -79,7 +79,7 @@ export function renderKarmaWidget(view: KarmaWidgetView): ManiaLinkNode {
           iconColorHex={view.playerVote === 1 ? theme.hex.muted : theme.hex.error}
           theme={theme}
           assetsBaseUrl={assetsBaseUrl}
-          action={view.downvoteAction}
+          action={view.playerVote === -1 ? undefined : view.downvoteAction}
           active={view.playerVote === -1}
         />
       </RoundedCard>

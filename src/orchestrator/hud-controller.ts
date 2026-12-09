@@ -39,6 +39,8 @@ export interface HudController {
 
 const DEFAULT_GAME_MODE = "default";
 const WINDOW_PAGE_ID = "inv_window";
+const SPLITS_WIDGET_ID = "splits";
+const SPLITS_PAGE_ID = "inv_widget_splits";
 
 const buildModalAnimScript = (animateEntrance: boolean): string => {
   const entranceBlock = animateEntrance
@@ -127,12 +129,13 @@ export function createHudController(deps: HudControllerDeps): HudController {
 
     for (const descriptor of registry.values()) {
       const isActivePhase = descriptor.phases.includes(snap.phase);
+      const hiddenByModal = descriptor.id === SPLITS_WIDGET_ID && openWindowByPlayer.has(`${server.id}:${login}`);
       let placement: WidgetPlacement | null = null;
       const zIndex = descriptor.layer === "scorestable" ? 20 : undefined;
 
       if (descriptor.managedByHudStore) {
         const layout = hud.getLayout(login, DEFAULT_GAME_MODE, descriptor.id);
-        if (layout && layout.visible && isActivePhase) {
+        if (layout && layout.visible && isActivePhase && !hiddenByModal) {
           placement = {
             posX: layout.posX,
             posY: layout.posY,
@@ -231,13 +234,26 @@ export function createHudController(deps: HudControllerDeps): HudController {
     const key = `${server.id}:${login}`;
     const shouldAnimate = openWindowByPlayer.get(key) !== name;
     openWindowByPlayer.set(key, name);
+    const contentXml = manialink.renderPage({ id: WINDOW_PAGE_ID, name, node });
+    const contentChanged = manialink.shouldSend(server.id, login, `${WINDOW_PAGE_ID}:content`, contentXml);
+    const hideSplitsXml = manialink.renderHide(SPLITS_PAGE_ID);
+    const shouldHideSplits = manialink.shouldSend(server.id, login, SPLITS_PAGE_ID, hideSplitsXml);
+    if (!contentChanged && !shouldHideSplits) {
+      return;
+    }
+    if (shouldHideSplits) {
+      await server.sendManiaLinkToLogin(login, hideSplitsXml);
+    }
+    if (!contentChanged) {
+      return;
+    }
     const animatedNode: ManiaLinkNode = {
       kind: "fragment",
       children: [
         {
           kind: "element",
           tag: "frame",
-          props: { id: "inv_modal_root", pos: "0 0" },
+          props: { id: "inv_modal_root", pos: "0 0", "z-index": 50 },
           children: [node],
         },
         {
@@ -253,8 +269,15 @@ export function createHudController(deps: HudControllerDeps): HudController {
   };
 
   const closeWindow = async (server: ServerHandle, login: string): Promise<void> => {
-    openWindowByPlayer.delete(`${server.id}:${login}`);
-    await server.sendManiaLinkToLogin(login, manialink.renderHide(WINDOW_PAGE_ID));
+    const key = `${server.id}:${login}`;
+    if (!openWindowByPlayer.has(key)) {
+      return;
+    }
+    openWindowByPlayer.delete(key);
+    const hideWinXml = manialink.renderHide(WINDOW_PAGE_ID);
+    manialink.shouldSend(server.id, login, `${WINDOW_PAGE_ID}:content`, hideWinXml);
+    await server.sendManiaLinkToLogin(login, hideWinXml);
+    await renderPlayerHud(server, login);
   };
 
   return {

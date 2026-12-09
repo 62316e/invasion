@@ -73,25 +73,27 @@ export function renderChatLogWindow(view: ChatLogWindowView): ManiaLinkNode {
                   z-index={1}
                   size="16 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={`${theme.chat.muted}${row.time}`}
-                  textsize={1.0}
-                  textfont="RajdhaniMono"
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
                   pos={`18 ${midY}`}
                   z-index={1}
                   size="30 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={`${theme.chat.text}${row.nickname}`}
-                  textsize={1.05}
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
                   pos={`50 ${midY}`}
                   z-index={1}
                   size="79 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={`${theme.chat.text}${row.text}`}
-                  textsize={1.05}
+                  textsize={BRAND_UI.bodyTextSize}
                 />
               </frame>
             );

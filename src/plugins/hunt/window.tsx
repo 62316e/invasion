@@ -86,24 +86,27 @@ export function renderHuntWindow(view: HuntWindowView): ManiaLinkNode {
                   z-index={0}
                   size={`${w - 13.0} ${quadH}`}
                   bgcolor={rowBg}
-                  bgcolorfocus={row.inPool ? accentFocus : undefined}
-                  action={row.inPool ? row.jukeboxAction : undefined}
+                  bgcolorfocus={row.inPool && !row.isQueued ? accentFocus : undefined}
+                  action={row.inPool && !row.isQueued ? row.jukeboxAction : undefined}
                 />
                 <label
-                  pos={`1.6 ${midY}`}
+                  pos={`5.4 ${midY}`}
                   z-index={1}
-                  size="8 4.0"
+                  size="5.0 4.0"
+                  halign="right"
                   valign="center2"
-                  text={`${theme.chat.accent}${row.index}.`}
-                  textsize={1.1}
+                  style={BRAND_UI.fontStyle}
+                  text={`${theme.chat.text}${row.index}.`}
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
-                  pos={`10 ${midY}`}
+                  pos={`7.0 ${midY}`}
                   z-index={1}
-                  size="58 4.0"
+                  size="61 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={row.name}
-                  textsize={1.1}
+                  textsize={BRAND_UI.bodyTextSize}
                   textcolor={row.inPool ? theme.hex.text : theme.hex.muted}
                 />
                 <label
@@ -111,17 +114,18 @@ export function renderHuntWindow(view: HuntWindowView): ManiaLinkNode {
                   z-index={1}
                   size="28 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={`${theme.chat.muted}${row.author}`}
-                  textsize={1.05}
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
                   pos={`100 ${midY}`}
                   z-index={1}
                   size="14 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={`${theme.chat.success}${row.authorTime}`}
-                  textsize={1.05}
-                  textfont="RajdhaniMono"
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
                   pos={`121 ${midY}`}
@@ -129,6 +133,7 @@ export function renderHuntWindow(view: HuntWindowView): ManiaLinkNode {
                   size="7 4.0"
                   halign="right"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={
                     !row.inPool
                       ? `${theme.chat.muted}—`
@@ -136,7 +141,7 @@ export function renderHuntWindow(view: HuntWindowView): ManiaLinkNode {
                         ? `${theme.chat.success}JB`
                         : `${theme.chat.accent}+`
                   }
-                  textsize={1.05}
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <ActionButton
                   posX={w - 11.4}

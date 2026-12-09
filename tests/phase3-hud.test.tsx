@@ -257,10 +257,10 @@ describe("widgets and orchestrator HUD integration", () => {
           { index: 2, formattedTime: "0:10.181", holderName: "Bob" },
         ],
         placement: {
-          posX: -112,
-          posY: 89,
-          width: 214,
-          height: 14,
+          posX: -105,
+          posY: 88,
+          width: 210,
+          height: 10,
           moveMode: false,
           savePositionAction: "inv:hud:save:best_checkpoints",
           theme: resolvedTheme,
@@ -268,9 +268,9 @@ describe("widgets and orchestrator HUD integration", () => {
       }),
     });
     expect(cpXml).toContain(`pos="0 0"`);
-    expect(cpXml).toContain(`pos="29.6 0"`);
-    expect(cpXml).toContain(`size="28.5 4.5"`);
-    expect(cpXml).not.toContain(`size="214 14"`);
+    expect(cpXml).toContain(`pos="35 0"`);
+    expect(cpXml).toContain(`size="35 5"`);
+    expect(cpXml).not.toContain(`size="210 10"`);
 
     const tmServer = new MockDedicatedServer({
       serverLogin: "tm_hud",

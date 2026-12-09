@@ -193,7 +193,6 @@ export const mapsPlugin = definePlugin({
       const formatLocalRankCell = (rank: number | null): string => {
         if (rank === null) return `${t.chat.muted}-`;
         if (rank === 1) return `${t.chat.recordLocal}#1`;
-        if (rank <= 3) return `${t.chat.accent}#${rank}`;
         return `${t.chat.text}#${rank}`;
       };
 
@@ -422,6 +421,9 @@ export const mapsPlugin = definePlugin({
       if (tail.startsWith("filter:")) {
         const mode = tail.slice("filter:".length) as MapsFilterMode;
         if (mode === "all" || mode === "norec" || mode === "nodedi" || mode === "finished" || mode === "rated" || mode === "jb") {
+          if (state.filter === mode) {
+            return;
+          }
           state.filter = mode;
           state.page = 1;
         }
@@ -509,10 +511,8 @@ export const mapsPlugin = definePlugin({
         const mapLabel = sdk.formatMap(map.name, t.chat.text);
         await server.sendChat(`${playerLabel} jukeboxed ${mapLabel}`);
         await sdk.hud.renderServer(server);
-      } else {
-        await server.sendChatToLogin(actionCtx.login, `${t.chat.warning}${map.nameStripped} is already in the jukebox.`);
+        await openMapsWindow(server, actionCtx.login);
       }
-      await openMapsWindow(server, actionCtx.login);
     });
 
     const addMapFromMx = async (

@@ -227,6 +227,7 @@ export class MockDedicatedServer {
     this.handlers.set("Ignore", () => true);
     this.handlers.set("UnIgnore", () => true);
     this.handlers.set("ForceSpectator", () => true);
+    this.handlers.set("SendNoticeToLogin", () => true);
     this.handlers.set("ForceEndRound", () => true);
     this.handlers.set("AutoTeamBalance", () => true);
     this.handlers.set("GetServerPlanets", () => 5000);

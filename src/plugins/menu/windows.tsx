@@ -46,6 +46,7 @@ export interface PlayersWindowRow {
   readonly login: string;
   readonly nickname: string;
   readonly isSpectator: boolean;
+  readonly isMuted?: boolean;
   readonly specAction?: string;
   readonly muteAction?: string;
   readonly warnAction?: string;
@@ -103,20 +104,23 @@ export function renderPlayersWindow(view: {
           return (
             <frame pos={`2.6 ${y}`} z-index={2}>
               <label
-                pos={`1.2 ${midY}`}
+                pos={`4.6 ${midY}`}
                 z-index={1}
-                size="6 4.0"
+                size="4.4 4.0"
+                halign="right"
                 valign="center2"
-                text={`${theme.chat.accent}${row.index}.`}
-                textsize={1.05}
+                style={BRAND_UI.fontStyle}
+                text={`${theme.chat.text}${row.index}.`}
+                textsize={BRAND_UI.bodyTextSize}
               />
               <label
-                pos={`8 ${midY}`}
+                pos={`6.2 ${midY}`}
                 z-index={1}
-                size="34 4.0"
+                size="35.8 4.0"
                 valign="center2"
+                style={BRAND_UI.fontStyle}
                 text={`${theme.chat.text}${row.nickname}`}
-                textsize={1.05}
+                textsize={BRAND_UI.bodyTextSize}
               />
               <label
                 pos={`43 ${midY}`}
@@ -125,7 +129,7 @@ export function renderPlayersWindow(view: {
                 valign="center2"
                 text={`${theme.chat.muted}${row.login}`}
                 textsize={0.95}
-                textfont="RajdhaniMono"
+                style={BRAND_UI.fontStyle}
               />
               <label
                 pos={`68 ${midY}`}
@@ -134,7 +138,7 @@ export function renderPlayersWindow(view: {
                 valign="center2"
                 text={row.isSpectator ? `${theme.chat.info}SPEC` : `${theme.chat.success}PLAY`}
                 textsize={0.95}
-                textfont="RajdhaniMono"
+                style={BRAND_UI.fontStyle}
               />
               {row.specAction ? (
                 <ActionButton
@@ -142,8 +146,8 @@ export function renderPlayersWindow(view: {
                   posY={0}
                   width={12.4}
                   height={rowH}
-                  label="SPEC"
-                  labelColorHex={theme.hex.info}
+                  label={row.isSpectator ? "PLAY" : "SPEC"}
+                  labelColorHex={row.isSpectator ? theme.hex.success : theme.hex.info}
                   theme={theme}
                   assetsBaseUrl={assetsBaseUrl}
                   action={row.specAction}
@@ -157,8 +161,8 @@ export function renderPlayersWindow(view: {
                   posY={0}
                   width={12.4}
                   height={rowH}
-                  label="MUTE"
-                  labelColorHex={theme.hex.warning}
+                  label={row.isMuted ? "UNMUTE" : "MUTE"}
+                  labelColorHex={row.isMuted ? theme.hex.success : theme.hex.warning}
                   theme={theme}
                   assetsBaseUrl={assetsBaseUrl}
                   action={row.muteAction}
@@ -466,7 +470,7 @@ export function renderAdminGroupsWindow(view: {
                   valign="center2"
                   text={`${theme.chat.muted}${group.scope}`}
                   textsize={1.0}
-                  textfont="RajdhaniMono"
+                  style={BRAND_UI.fontStyle}
                 />
                 <label
                   pos={`61 ${midY}`}
@@ -583,7 +587,7 @@ export function renderAdminGroupDetailWindow(view: {
             text={`MEMBERS (${view.members.length})`}
             textsize={1.1}
             textcolor={theme.hex.accent}
-            textfont="RajdhaniMono"
+            style={BRAND_UI.fontStyle}
           />
           <quad
             pos="0 -4.2"
@@ -653,7 +657,7 @@ export function renderAdminGroupDetailWindow(view: {
             text="PERMISSIONS / ROLES (CLICK TO TOGGLE)"
             textsize={1.1}
             textcolor={theme.hex.recordDedi}
-            textfont="RajdhaniMono"
+            style={BRAND_UI.fontStyle}
           />
           {view.permissions.map((perm, idx) => {
             const col = idx % 2;
@@ -767,7 +771,7 @@ export function renderModListsWindow(view: {
                 text={`${col.title} (${col.entries.length})`}
                 textsize={1.1}
                 textcolor={col.accentHex}
-                textfont="RajdhaniMono"
+                style={BRAND_UI.fontStyle}
               />
               {col.entries.length === 0 ? (
                 <label
@@ -788,7 +792,7 @@ export function renderModListsWindow(view: {
                       valign="center2"
                       text={`${theme.chat.text}${item.login}`}
                       textsize={0.95}
-                      textfont="RajdhaniMono"
+                      style={BRAND_UI.fontStyle}
                     />
                     {item.removeAction ? (
                       <ActionButton
@@ -890,7 +894,7 @@ export function renderStatsWindow(view: {
                 text={col.title}
                 textsize={1.15}
                 textcolor={col.accentHex}
-                textfont="RajdhaniMono"
+                style={BRAND_UI.fontStyle}
                 textemboss={1}
               />
               {col.rows.length === 0 ? (
@@ -906,29 +910,32 @@ export function renderStatsWindow(view: {
                 col.rows.slice(0, 12).map((row, idx) => (
                   <frame pos={`0 ${-(5.2 + idx * rowPitch)}`} z-index={1}>
                     <label
-                      pos={`0.6 ${midY}`}
+                      pos={`3.8 ${midY}`}
                       z-index={1}
-                      size="5.0 3.8"
+                      size="3.8 3.8"
+                      halign="right"
                       valign="center2"
-                      text={`${theme.chat.accent}${row.rank}.`}
-                      textsize={1.0}
+                      style={BRAND_UI.fontStyle}
+                      text={`${theme.chat.text}${row.rank}.`}
+                      textsize={BRAND_UI.bodyTextSize}
                     />
                     <label
-                      pos={`5.8 ${midY}`}
+                      pos={`4.8 ${midY}`}
                       z-index={1}
-                      size="12.5 3.8"
+                      size="12.0 3.8"
                       valign="center2"
                       text={`${theme.chat.text}${row.value}`}
-                      textsize={0.95}
-                      textfont="RajdhaniMono"
+                      textsize={BRAND_UI.bodyTextSize}
+                      style={BRAND_UI.fontStyle}
                     />
                     <label
-                      pos={`18.8 ${midY}`}
+                      pos={`17.4 ${midY}`}
                       z-index={1}
-                      size={`${colW - 20} 3.8`}
+                      size={`${colW - 18.4} 3.8`}
                       valign="center2"
+                      style={BRAND_UI.fontStyle}
                       text={`${theme.chat.text}${row.name}`}
-                      textsize={1.0}
+                      textsize={BRAND_UI.bodyTextSize}
                     />
                   </frame>
                 ))

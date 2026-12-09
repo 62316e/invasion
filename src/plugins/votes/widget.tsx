@@ -1,5 +1,5 @@
 import type { ManiaLinkNode, WidgetPlacement } from "../../contracts/index.ts";
-import { ActionButton, MovableFrame, RoundedCard, RoundedHeader } from "../../sdk/index.ts";
+import { ActionButton, BRAND_UI, MovableFrame, RoundedCard, RoundedHeader } from "../../sdk/index.ts";
 
 export interface ActiveVoteWidgetView {
   readonly kind: "skip" | "restart" | "extend" | "custom";
@@ -19,8 +19,15 @@ export interface ActiveVoteWidgetView {
   readonly placement: WidgetPlacement;
 }
 
-function buildVoteScript(remainingSec: number, yesAction: string, noAction: string): string {
+function buildVoteScript(
+  remainingSec: number,
+  yesAction: string,
+  noAction: string,
+  playerChoice: "yes" | "no" | null
+): string {
   const sec = Math.max(0, Math.floor(remainingSec));
+  const f1Line = playerChoice === "yes" ? "" : `TriggerPageAction("${yesAction}");`;
+  const f2Line = playerChoice === "no" ? "" : `TriggerPageAction("${noAction}");`;
   return `
 #RequireContext CTmMlScriptIngame
 
@@ -35,9 +42,9 @@ main() {
     foreach (Event in PendingEvents) {
       if (Event.Type == CMlScriptEvent::Type::KeyPress) {
         if (Event.KeyName == "F1") {
-          TriggerPageAction("${yesAction}");
+          ${f1Line}
         } else if (Event.KeyName == "F2") {
-          TriggerPageAction("${noAction}");
+          ${f2Line}
         }
       }
     }
@@ -96,9 +103,9 @@ export function renderActiveVoteWidget(view: ActiveVoteWidgetView): ManiaLinkNod
           z-index={2}
           size={`${innerW - 10} 3.2`}
           valign="center2"
+          style={BRAND_UI.fontStyle}
           text={`${theme.chat.muted}by ${theme.chat.text}${view.startedByName}$z$s  ${theme.chat.success}${view.yesCount} YES ${theme.chat.muted}/ ${theme.chat.error}${view.noCount} NO ${theme.chat.muted}(need ${view.requiredYes})`}
-          textsize={0.95}
-          textfont="RajdhaniMono"
+          textsize={BRAND_UI.smallTextSize}
         />
         <label
           id="vote_timer"
@@ -107,10 +114,10 @@ export function renderActiveVoteWidget(view: ActiveVoteWidgetView): ManiaLinkNod
           size="9 3.2"
           halign="right"
           valign="center2"
+          style={BRAND_UI.fontStyle}
           text={`${view.remainingSec}s`}
           textcolor={theme.hex.accent}
-          textsize={1.0}
-          textfont="RajdhaniMono"
+          textsize={BRAND_UI.bodyTextSize}
           textemboss={1}
         />
         <quad
@@ -146,7 +153,7 @@ export function renderActiveVoteWidget(view: ActiveVoteWidgetView): ManiaLinkNod
           iconColorHex={view.playerChoice === "no" ? theme.hex.muted : theme.hex.success}
           theme={theme}
           assetsBaseUrl={assetsBaseUrl}
-          action={view.yesAction}
+          action={view.playerChoice === "yes" ? undefined : view.yesAction}
           active={view.playerChoice === "yes"}
           textSize={0.95}
         />
@@ -161,7 +168,7 @@ export function renderActiveVoteWidget(view: ActiveVoteWidgetView): ManiaLinkNod
           iconColorHex={view.playerChoice === "yes" ? theme.hex.muted : theme.hex.error}
           theme={theme}
           assetsBaseUrl={assetsBaseUrl}
-          action={view.noAction}
+          action={view.playerChoice === "no" ? undefined : view.noAction}
           active={view.playerChoice === "no"}
           textSize={0.95}
         />
@@ -194,7 +201,9 @@ export function renderActiveVoteWidget(view: ActiveVoteWidgetView): ManiaLinkNod
           </>
         ) : null}
       </RoundedCard>
-      {view.placement.moveMode ? null : <script>{buildVoteScript(view.remainingSec, view.yesAction, view.noAction)}</script>}
+      {view.placement.moveMode ? null : (
+        <script>{buildVoteScript(view.remainingSec, view.yesAction, view.noAction, view.playerChoice)}</script>
+      )}
     </MovableFrame>
   );
 }

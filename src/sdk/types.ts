@@ -57,6 +57,7 @@ export interface ServerHandle {
   setNextMapOverride(map: DedicatedMapInfo | null, isJukeboxed: boolean): void;
   sendChat(message: string): Promise<void>;
   sendChatToLogin(login: string, message: string): Promise<void>;
+  sendNoticeToLogin(login: string, message: string, avatarLogin?: string, variant?: number): Promise<void>;
   sendManiaLinkAll(xml: string, timeout?: number, hideClick?: boolean): Promise<void>;
   sendManiaLinkToLogin(login: string, xml: string, timeout?: number, hideClick?: boolean): Promise<void>;
   hideAllManiaLinks(): Promise<void>;

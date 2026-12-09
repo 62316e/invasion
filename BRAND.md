@@ -9,6 +9,7 @@ All HUD widgets, modal windows, and buttons follow one consistent design system 
 - **Icons:** Single-color official **Lucide** icons (`assets/icons/*.png` — `globe`, `trophy`, `map`, `timer`, `x`, `chevron-left`, `chevron-right`, `thumbs-up`, `thumbs-down`) served by Invasion's HTTP endpoint and tinted via `modulatecolor` — never raw `"X"` text buttons.
 
 ## Tables & Spacing
+- **Typography:** Unified crisp UI font (`BRAND_UI.fontStyle = "TextStaticSmall"`) across all panels, headers (`headerTextSize = 1.05`), tables/body (`bodyTextSize = 1.0`), buttons (`buttonTextSize = 1.0`), and metadata (`smallTextSize = 0.92`) — zero mixed mono fonts (`OswaldMono` reserved strictly for the Nadeo-matched live CP split bar).
 - **Unified table rhythm:** Every table (HUD `DEDIMANIA`, HUD `LOCAL RECORDS`, `Dedimania Records` window, `Local Records` window, and `Maps` window) shares the exact same `BRAND_UI` metrics (`tableRowHeight = 4.6`, `tableSelectedRowHeight = 5.0`, `tableRowGap = 0.6`).
 - **No zebra/alternating row fills:** Normal rows stay clean and transparent over the rounded panel surface.
 - **Selected / active rows:** Highlighted identically across Dedimania and Local panels (`theme.hex.accent` + `55` alpha) with the taller `5.0` row height (`+0.2` top/bottom cushion).

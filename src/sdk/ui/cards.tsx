@@ -52,8 +52,9 @@ export function renderRecordsCard(view: RecordsWidgetView): ManiaLinkNode {
             size={`${width - 4} 4`}
             halign="center"
             valign="center2"
+            style={BRAND_UI.fontStyle}
             text={`${theme.chat.muted}${view.emptyText ?? "No records yet"}`}
-            textsize={1.1}
+            textsize={BRAND_UI.bodyTextSize}
           />
         ) : (
           view.rows.map((row, idx) => {
@@ -84,29 +85,32 @@ export function renderRecordsCard(view: RecordsWidgetView): ManiaLinkNode {
                     />
                   ) : null}
                   <label
-                    pos={`1.0 ${midY}`}
+                    pos={`4.2 ${midY}`}
                     z-index={1}
-                    size="5.5 3.8"
+                    size="4.0 3.8"
+                    halign="right"
                     valign="center2"
-                    text={`${theme.chat.accent}${row.rank}.`}
-                    textsize={1.05}
+                    style={BRAND_UI.fontStyle}
+                    text={`${theme.chat.text}${row.rank}.`}
+                    textsize={BRAND_UI.bodyTextSize}
                   />
                   <label
-                    pos={`6.8 ${midY}`}
+                    pos={`5.2 ${midY}`}
                     z-index={1}
-                    size="12 3.8"
+                    size="11.4 3.8"
                     valign="center2"
+                    style={BRAND_UI.fontStyle}
                     text={`${theme.chat.text}${row.formattedTime}`}
-                    textsize={1.05}
-                    textfont="RajdhaniMono"
+                    textsize={BRAND_UI.bodyTextSize}
                   />
                   <label
-                    pos={`19.2 ${midY}`}
+                    pos={`17.2 ${midY}`}
                     z-index={1}
-                    size={`${width - 23.2} 3.8`}
+                    size={`${width - 21.0} 3.8`}
                     valign="center2"
+                    style={BRAND_UI.fontStyle}
                     text={`${theme.chat.text}${row.displayName}`}
-                    textsize={1.05}
+                    textsize={BRAND_UI.bodyTextSize}
                   />
                 </frame>
               </>
@@ -149,8 +153,9 @@ export function renderRankingCard(view: PodiumRankingWidgetView): ManiaLinkNode 
             size={`${width - 4} 4`}
             halign="center"
             valign="center2"
+            style={BRAND_UI.fontStyle}
             text={`${theme.chat.muted}${view.emptyLabel}`}
-            textsize={1.05}
+            textsize={BRAND_UI.bodyTextSize}
           />
         ) : (
           view.rows.map((row, idx) => {
@@ -166,29 +171,32 @@ export function renderRankingCard(view: PodiumRankingWidgetView): ManiaLinkNode 
                   />
                 ) : null}
                 <label
-                  pos={`1.0 ${midY}`}
+                  pos={`4.2 ${midY}`}
                   z-index={1}
-                  size="5.0 3.8"
+                  size="4.0 3.8"
+                  halign="right"
                   valign="center2"
-                  text={`${theme.chat.accent}${row.rank}.`}
-                  textsize={1.05}
+                  style={BRAND_UI.fontStyle}
+                  text={`${theme.chat.text}${row.rank}.`}
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
-                  pos={`6.4 ${midY}`}
+                  pos={`5.2 ${midY}`}
                   z-index={1}
-                  size="12.6 3.8"
+                  size="12.0 3.8"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={`${theme.chat.text}${row.formattedValue}`}
-                  textsize={1.0}
-                  textfont="RajdhaniMono"
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
-                  pos={`19.4 ${midY}`}
+                  pos={`17.8 ${midY}`}
                   z-index={1}
-                  size={`${width - 23.2} 3.8`}
+                  size={`${width - 21.6} 3.8`}
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={`${theme.chat.text}${row.displayName}`}
-                  textsize={1.05}
+                  textsize={BRAND_UI.bodyTextSize}
                 />
               </frame>
             );
@@ -250,29 +258,32 @@ export function renderRecordsWindow(view: RecordsWindowView): ManiaLinkNode {
                 />
               ) : null}
               <label
-                pos={`2 ${midY}`}
+                pos={`6.0 ${midY}`}
                 z-index={1}
-                size="10 4.0"
+                size="5.5 4.0"
+                halign="right"
                 valign="center2"
-                text={`${theme.chat.accent}${row.rank}.`}
-                textsize={1.1}
+                style={BRAND_UI.fontStyle}
+                text={`${theme.chat.text}${row.rank}.`}
+                textsize={BRAND_UI.bodyTextSize}
               />
               <label
-                pos={`14 ${midY}`}
+                pos={`7.5 ${midY}`}
                 z-index={1}
-                size="22 4.0"
+                size="16 4.0"
                 valign="center2"
+                style={BRAND_UI.fontStyle}
                 text={`${theme.chat.text}${row.formattedTime}`}
-                textsize={1.1}
-                textfont="RajdhaniMono"
+                textsize={BRAND_UI.bodyTextSize}
               />
               <label
-                pos={`38 ${midY}`}
+                pos={`25 ${midY}`}
                 z-index={1}
-                size="68 4.0"
+                size="81 4.0"
                 valign="center2"
+                style={BRAND_UI.fontStyle}
                 text={`${theme.chat.text}${row.displayName}`}
-                textsize={1.1}
+                textsize={BRAND_UI.bodyTextSize}
               />
             </frame>
           );

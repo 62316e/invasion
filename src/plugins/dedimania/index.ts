@@ -284,7 +284,7 @@ export const dedimaniaPlugin = definePlugin({
               error: String(error),
             });
           });
-        }, 240000);
+        }, 180000);
       }
     });
 
@@ -316,7 +316,7 @@ export const dedimaniaPlugin = definePlugin({
 
     sdk.events.on("finish", async ({ server, login, nickname, timeMs, checkpoints, map }) => {
       const st = stateByServer.get(server.id);
-      if (!st || map.nbCheckpoints <= 1) {
+      if (!st || !st.client.isOpen || st.client.currentMapUid !== map.uid || map.nbCheckpoints <= 1) {
         return;
       }
       const existingRun = st.mapBestRuns.get(login);

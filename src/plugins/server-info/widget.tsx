@@ -1,5 +1,5 @@
 import type { ManiaLinkNode, WidgetPlacement } from "../../contracts/index.ts";
-import { BrandIcon, MovableFrame, RoundedCard } from "../../sdk/index.ts";
+import { BRAND_UI, BrandIcon, MovableFrame, RoundedCard } from "../../sdk/index.ts";
 
 export interface ServerInfoWidgetView {
   readonly serverName: string;
@@ -87,10 +87,10 @@ export function renderServerInfoWidget(view: ServerInfoWidgetView): ManiaLinkNod
           z-index={2}
           size="22 3.4"
           valign="center2"
+          style={BRAND_UI.fontStyle}
           text={view.serverName}
-          textsize={1.1}
+          textsize={BRAND_UI.headerTextSize}
           textcolor={theme.hex.text}
-          textfont="RajdhaniMono"
           textemboss={1}
         />
         <BrandIcon
@@ -110,10 +110,10 @@ export function renderServerInfoWidget(view: ServerInfoWidgetView): ManiaLinkNod
           size="11.2 3.4"
           halign="left"
           valign="center2"
+          style={BRAND_UI.fontStyle}
           text={view.initialClock}
-          textsize={1.0}
+          textsize={BRAND_UI.bodyTextSize}
           textcolor={theme.hex.muted}
-          textfont="RajdhaniMono"
         />
         <BrandIcon
           name="users"
@@ -130,9 +130,9 @@ export function renderServerInfoWidget(view: ServerInfoWidgetView): ManiaLinkNod
           z-index={2}
           size="21 3.2"
           valign="center2"
+          style={BRAND_UI.fontStyle}
           text={`${theme.chat.text}${view.playerCount}${theme.chat.muted}/${view.maxPlayers}`}
-          textsize={1.0}
-          textfont="RajdhaniMono"
+          textsize={BRAND_UI.bodyTextSize}
         />
         <BrandIcon
           name="eye"
@@ -150,9 +150,9 @@ export function renderServerInfoWidget(view: ServerInfoWidgetView): ManiaLinkNod
           size="11.2 3.2"
           halign="left"
           valign="center2"
+          style={BRAND_UI.fontStyle}
           text={`${theme.chat.text}${view.spectatorCount}${theme.chat.muted}/${view.maxSpectators}`}
-          textsize={1.0}
-          textfont="RajdhaniMono"
+          textsize={BRAND_UI.bodyTextSize}
         />
       </RoundedCard>
       {moveMode ? null : <script>{buildClockScript(posX, posY, animEpoch)}</script>}

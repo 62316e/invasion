@@ -1,5 +1,5 @@
 import type { ManiaLinkNode, WidgetPlacement } from "../../contracts/index.ts";
-import { MovableFrame, RoundedCard, RoundedHeader } from "../../sdk/index.ts";
+import { BRAND_UI, MovableFrame, RoundedCard, RoundedHeader } from "../../sdk/index.ts";
 
 export interface PersonalBestWidgetView {
   readonly localRank: number | null;
@@ -37,17 +37,18 @@ export function renderPersonalBestWidget(view: PersonalBestWidgetView): ManiaLin
           z-index={2}
           size={`${width - 5.2} 3.4`}
           valign="center2"
-          text={`${theme.chat.accent}${rankText}  ${theme.chat.text}${view.localTime}  ${dediText}`}
-          textsize={1.1}
-          textfont="RajdhaniMono"
+          style={BRAND_UI.fontStyle}
+          text={`${theme.chat.text}${rankText}  ${view.localTime}  ${dediText}`}
+          textsize={BRAND_UI.bodyTextSize}
         />
         <label
           pos="2.6 -13.2"
           z-index={2}
           size={`${width - 5.2} 3.0`}
           valign="center2"
+          style={BRAND_UI.fontStyle}
           text={`${theme.chat.muted}Avg ${theme.chat.text}${view.avgTime}  ${theme.chat.muted}(${view.finishes} fin)`}
-          textsize={0.95}
+          textsize={BRAND_UI.smallTextSize}
         />
       </RoundedCard>
     </MovableFrame>

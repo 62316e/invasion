@@ -24,6 +24,11 @@ export type LucideIconName =
 export const BRAND_UI = {
   surfaceStyle: "BgsPlayerCard",
   surfaceSubstyle: "BgCardSystem",
+  fontStyle: "TextStaticSmall",
+  headerTextSize: 1.05,
+  bodyTextSize: 1.0,
+  smallTextSize: 0.92,
+  buttonTextSize: 1.0,
   panelCornerRadius: 2.0,
   cardOpacity: 0.48,
   windowOpacity: 0.58,
@@ -266,10 +271,10 @@ export function RoundedHeader(props: {
         z-index={3}
         size={`${innerW - textX - 1.8} ${innerH - 0.6}`}
         valign="center2"
+        style={BRAND_UI.fontStyle}
         text={title}
-        textsize={1.2}
+        textsize={BRAND_UI.headerTextSize}
         textcolor={accentHex}
-        textfont="RajdhaniMono"
         textemboss={1}
       />
     </frame>
@@ -287,7 +292,7 @@ export function ActionButton(props: {
   readonly iconColorHex?: string;
   readonly theme: ResolvedTheme;
   readonly assetsBaseUrl?: string;
-  readonly action: string;
+  readonly action?: string;
   readonly active?: boolean;
   readonly textSize?: number;
   readonly zIndex?: number;
@@ -305,7 +310,7 @@ export function ActionButton(props: {
     assetsBaseUrl,
     action,
     active = false,
-    textSize = 1.15,
+    textSize = BRAND_UI.buttonTextSize,
     zIndex = 2,
   } = props;
   const iconSize = label ? Math.min(2.8, height - 1.8) : Math.min(3.4, height - 2.0);
@@ -314,7 +319,7 @@ export function ActionButton(props: {
   return (
     <frame pos={`${posX} ${posY}`} z-index={zIndex}>
       <quad
-        class={active ? "inv_btn_active" : "inv_btn"}
+        class={active || !action ? "inv_btn_active" : "inv_btn"}
         pos="0 0"
         z-index={0}
         size={`${width} ${height}`}
@@ -323,7 +328,7 @@ export function ActionButton(props: {
         colorize={theme.hex.surface}
         opacity={active ? BRAND_UI.buttonActiveOpacity : BRAND_UI.buttonOpacity}
         action={action}
-        scriptevents={1}
+        scriptevents={action ? 1 : undefined}
       />
       {icon && !label ? (
         <BrandIcon
@@ -355,10 +360,10 @@ export function ActionButton(props: {
             size={`${width - iconSize - 3.6} ${height - 0.6}`}
             halign="center"
             valign="center2"
+            style={BRAND_UI.fontStyle}
             text={label}
             textsize={textSize}
             textcolor={labelColorHex ?? theme.hex.text}
-            textfont="RajdhaniMono"
             textemboss={1}
           />
         </>
@@ -370,10 +375,10 @@ export function ActionButton(props: {
           size={`${width - 1.5} ${height - 0.6}`}
           halign="center"
           valign="center2"
+          style={BRAND_UI.fontStyle}
           text={label}
           textsize={textSize}
           textcolor={labelColorHex ?? theme.hex.text}
-          textfont="RajdhaniMono"
           textemboss={1}
         />
       ) : null}

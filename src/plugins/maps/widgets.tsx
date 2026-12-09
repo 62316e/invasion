@@ -78,21 +78,22 @@ export function renderMapInfoWidget(view: MapInfoWidgetView): ManiaLinkNode {
           z-index={2}
           size={`${width - 5.2} 3.4`}
           valign="center2"
+          style={BRAND_UI.fontStyle}
           text={`${theme.chat.muted}by ${theme.chat.text}${view.author}`}
-          textsize={1.05}
+          textsize={BRAND_UI.bodyTextSize}
         />
         <label
           pos="2.6 -14.2"
           z-index={2}
           size={`${(width - 5.2) / 2} 3.4`}
           valign="center2"
+          style={BRAND_UI.fontStyle}
           text={
             view.authorTime && view.authorTime !== "-" && view.authorTime !== "--:--.---"
               ? `${theme.chat.success}AT ${theme.chat.text}${view.authorTime}`
               : `${theme.chat.success}AT ${theme.chat.muted}-`
           }
-          textsize={1.0}
-          textfont="RajdhaniMono"
+          textsize={BRAND_UI.bodyTextSize}
         />
         <label
           pos={`${width - 2.6} -14.2`}
@@ -100,13 +101,13 @@ export function renderMapInfoWidget(view: MapInfoWidgetView): ManiaLinkNode {
           size={`${(width - 5.2) / 2} 3.4`}
           halign="right"
           valign="center2"
+          style={BRAND_UI.fontStyle}
           text={
             view.mxWrTime
               ? `${theme.chat.info}MX ${theme.chat.text}${view.mxWrTime}`
               : `${theme.chat.info}MX ${theme.chat.muted}-`
           }
-          textsize={1.0}
-          textfont="RajdhaniMono"
+          textsize={BRAND_UI.bodyTextSize}
         />
       </RoundedCard>
     </MovableFrame>
@@ -135,17 +136,18 @@ export function renderNextMapWidget(view: NextMapWidgetView): ManiaLinkNode {
           z-index={2}
           size={`${width - 5.6} 3.6`}
           valign="center2"
+          style={BRAND_UI.fontStyle}
           text={`${theme.chat.text}${view.mapName}  ${theme.chat.muted}by ${theme.chat.text}${view.author}`}
-          textsize={1.15}
+          textsize={BRAND_UI.bodyTextSize}
         />
         <label
           pos="2.8 -13.0"
           z-index={2}
           size={`${width - 5.6} 3.0`}
           valign="center2"
+          style={BRAND_UI.fontStyle}
           text={`${theme.chat.success}AT ${theme.chat.text}${view.authorTime}`}
-          textsize={1.0}
-          textfont="RajdhaniMono"
+          textsize={BRAND_UI.bodyTextSize}
         />
       </RoundedCard>
     </MovableFrame>
@@ -226,7 +228,7 @@ export function renderMapsWindow(view: MapsWindowView): ManiaLinkNode {
               label={btn.label}
               theme={theme}
               assetsBaseUrl={assetsBaseUrl}
-              action={`inv:win:maps:filter:${btn.id}`}
+              action={activeFilter === btn.id ? undefined : `inv:win:maps:filter:${btn.id}`}
               active={activeFilter === btn.id}
               textSize={0.88}
               zIndex={3}
@@ -250,9 +252,10 @@ export function renderMapsWindow(view: MapsWindowView): ManiaLinkNode {
         <frame pos="2.6 -16.2" z-index={2}>
           <quad pos="0 0" z-index={0} size={`${w - 5.2} 4.2`} bgcolor={`${theme.hex.surface}88`} />
           <label
-            pos="1.2 -2.1"
+            pos="4.8 -2.1"
             z-index={1}
-            size="6.5 3.6"
+            size="4.5 3.6"
+            halign="right"
             valign="center2"
             text={sortLabel("index", "#")}
             textsize={0.95}
@@ -261,9 +264,9 @@ export function renderMapsWindow(view: MapsWindowView): ManiaLinkNode {
             focusareacolor2={accentFocus}
           />
           <label
-            pos="8.2 -2.1"
+            pos="6.4 -2.1"
             z-index={1}
-            size="50 3.6"
+            size="51.8 3.6"
             valign="center2"
             text={sortLabel("name", "MAP")}
             textsize={0.95}
@@ -359,24 +362,27 @@ export function renderMapsWindow(view: MapsWindowView): ManiaLinkNode {
                   z-index={0}
                   size={`${w - 5.2} ${quadH}`}
                   bgcolor={rowBg}
-                  bgcolorfocus={accentFocus}
-                  action={row.jukeboxAction}
+                  bgcolorfocus={row.isQueued ? undefined : accentFocus}
+                  action={row.isQueued ? undefined : row.jukeboxAction}
                 />
                 <label
-                  pos={`1.2 ${midY}`}
+                  pos={`4.8 ${midY}`}
                   z-index={1}
-                  size="6.5 4.0"
+                  size="4.5 4.0"
+                  halign="right"
                   valign="center2"
-                  text={`${theme.chat.accent}${row.index}.`}
-                  textsize={1.05}
+                  style={BRAND_UI.fontStyle}
+                  text={`${theme.chat.text}${row.index}.`}
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
-                  pos={`8.2 ${midY}`}
+                  pos={`6.4 ${midY}`}
                   z-index={1}
-                  size="50 4.0"
+                  size="51.8 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={row.name}
-                  textsize={1.05}
+                  textsize={BRAND_UI.bodyTextSize}
                   textcolor={theme.hex.text}
                 />
                 <label
@@ -384,44 +390,45 @@ export function renderMapsWindow(view: MapsWindowView): ManiaLinkNode {
                   z-index={1}
                   size="24 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={`${theme.chat.muted}${row.author}`}
-                  textsize={1.0}
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
                   pos={`84.8 ${midY}`}
                   z-index={1}
                   size="14.5 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={`${theme.chat.success}${row.authorTime}`}
-                  textsize={1.0}
-                  textfont="RajdhaniMono"
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
                   pos={`100.5 ${midY}`}
                   z-index={1}
                   size="12 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={row.karmaText ?? `${theme.chat.muted}-`}
-                  textsize={1.0}
-                  textfont="RajdhaniMono"
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
                   pos={`113.8 ${midY}`}
                   z-index={1}
                   size="12 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={row.playerRankText ?? `${theme.chat.muted}-`}
-                  textsize={1.0}
-                  textfont="RajdhaniMono"
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
                   pos={`127.0 ${midY}`}
                   z-index={1}
                   size="12 4.0"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={row.dediRankText ?? `${theme.chat.muted}-`}
-                  textsize={1.0}
-                  textfont="RajdhaniMono"
+                  textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
                   pos={`149.2 ${midY}`}
@@ -429,8 +436,9 @@ export function renderMapsWindow(view: MapsWindowView): ManiaLinkNode {
                   size="7 4.0"
                   halign="right"
                   valign="center2"
+                  style={BRAND_UI.fontStyle}
                   text={row.isQueued ? `${theme.chat.success}JB` : `${theme.chat.accent}+`}
-                  textsize={1.05}
+                  textsize={BRAND_UI.bodyTextSize}
                 />
               </frame>
             );

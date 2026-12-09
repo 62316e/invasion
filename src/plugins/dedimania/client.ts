@@ -155,6 +155,7 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
   let cachedRecords: DedimaniaRecord[] = [];
   let consecutiveFailures = 0;
   let circuitOpenUntil = 0;
+  let nextOpenAttemptAt = 0;
 
   const playerMaxRanks = new Map<string, number>();
   const bannedLogins = new Set<string>();
@@ -240,9 +241,9 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
           throw new Error("Unexpected Dedimania response structure");
         }
 
-        recordSuccess();
         const firstEntry = parsed.value[0];
         if (Array.isArray(firstEntry)) {
+          recordSuccess();
           return firstEntry[0] ?? null;
         }
         if (typeof firstEntry === "object" && firstEntry !== null && !Array.isArray(firstEntry)) {
@@ -256,6 +257,7 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
             return null;
           }
         }
+        recordSuccess();
         return firstEntry ?? null;
       } catch (error) {
         clearTimeout(timer);
@@ -392,11 +394,12 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
           [serverId, normalizedLogin, endpoint]
         );
         const nowSec = Math.floor(Date.now() / 1000);
-        if (cached && cached.session_id && nowSec - cached.updated_at < 720) {
+        if (cached && cached.session_id && nowSec - cached.updated_at < 1800) {
           const check = await executeMulticall("dedimania.CheckSession", [cached.session_id]);
           if (check === true) {
             sessionId = cached.session_id;
             serverMaxRank = cached.max_rank > 0 ? cached.max_rank : 15;
+            nextOpenAttemptAt = 0;
             db.execute(
               `UPDATE dedimania_sessions SET updated_at = ? WHERE server_id = ? AND login = ? AND endpoint = ?`,
               [nowSec, serverId, normalizedLogin, endpoint]
@@ -404,7 +407,12 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
             logger.info("Dedimania session resumed from cache", { maxRank: serverMaxRank });
             return { sessionId: cached.session_id, maxRank: serverMaxRank };
           }
+          logger.info("Cached Dedimania session expired or invalid, will open new session");
         }
+      }
+
+      if (Date.now() < nextOpenAttemptAt) {
+        return null;
       }
 
       const payload: XmlRpcStruct = {
@@ -427,7 +435,11 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
       const sid = asString(struct.SessionId);
       const errMsg = asString(struct.Error);
       if (!sid) {
-        const cleanErr = errMsg.includes("too many opensession")
+        const rateLimited = errMsg.includes("too many opensession");
+        if (rateLimited) {
+          nextOpenAttemptAt = Date.now() + 240000;
+        }
+        const cleanErr = rateLimited
           ? "Rate-limited by Dedimania (too many opensession — auto-retrying shortly)"
           : errMsg || "Empty SessionId";
         lastError = cleanErr;
@@ -436,6 +448,7 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
       }
       sessionId = sid;
       lastError = null;
+      nextOpenAttemptAt = 0;
       serverMaxRank = asNumber(struct.MaxRank, 15);
       if (db) {
         db.execute(
@@ -502,6 +515,7 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
       const playersList: XmlRpcStruct[] = input.players.map((p) => ({
         Login: p.login,
         IsSpec: p.isSpec,
+        Vote: -1,
       }));
 
       const raw = await executeMulticall("dedimania.GetChallengeRecords", [
@@ -600,6 +614,7 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
       const playersList: XmlRpcStruct[] = input.players.map((p) => ({
         Login: p.login,
         IsSpec: p.isSpec,
+        Vote: -1,
       }));
       await executeMulticall("dedimania.UpdateServerPlayers", [sessionId, srvStruct, votesInfo, playersList]);
     },
@@ -737,6 +752,9 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
     },
 
     recordLocalRun(input) {
+      if (!sessionId || currentMapUid === null) {
+        return null;
+      }
       if (input.time <= 5000 || input.time > 10800000 || bannedLogins.has(input.login)) {
         return null;
       }

@@ -52,19 +52,19 @@ export const splitsPlugin = definePlugin({
     sdk.hud.registerDefaultLayout({
       widgetId: "best_checkpoints",
       title: "Best Checkpoints",
-      posX: -108,
-      posY: 88.5,
-      width: 177,
+      posX: -105,
+      posY: 88,
+      width: 210,
       height: 10,
     });
 
     sdk.hud.registerDefaultLayout({
       widgetId: "splits",
       title: "Checkpoint Splits",
-      posX: 1,
+      posX: 0,
       posY: 44.2,
-      width: 36,
-      height: 6.2,
+      width: 27,
+      height: 6,
     });
 
     sdk.hud.registerWidget({
@@ -82,14 +82,18 @@ export const splitsPlugin = definePlugin({
           return null;
         }
         const profiles = sdk.players.getByLogins(cps.map((cp) => cp.login));
-        const items = cps.map((cp) => ({
-          index: cp.index,
-          formattedTime: formatRaceTime(cp.time),
-          holderName:
-            sdk.players.getOnlinePlayer(runtime.id, cp.login)?.nickname ??
-            profiles.get(cp.login)?.nickname ??
-            cp.login,
-        }));
+        const items = cps.map((cp) => {
+          const rawTime = formatRaceTime(cp.time);
+          const paddedTime = rawTime.indexOf(":") === 1 ? `0${rawTime}` : rawTime;
+          return {
+            index: cp.index,
+            formattedTime: paddedTime,
+            holderName:
+              sdk.players.getOnlinePlayer(runtime.id, cp.login)?.nickname ??
+              profiles.get(cp.login)?.nickname ??
+              cp.login,
+          };
+        });
         return renderBestCheckpointsWidget({ items, placement });
       },
     });

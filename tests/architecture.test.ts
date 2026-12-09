@@ -202,7 +202,7 @@ describe("architecture boundaries", () => {
   test("plugins and orchestrator contain zero hardcoded colors or surface styles", () => {
     const violations: string[] = [];
     const hardcodedColor = /\$[0-9a-fA-F]{3}|(?:bgcolor|textcolor|colorize|focusareacolor[12])="[0-9a-fA-F]{6}/;
-    const hardcodedSurface = /style="BgsPlayerCard"|substyle="BgCardSystem"/;
+    const hardcodedSurface = /style="BgsPlayerCard"|substyle="BgCardSystem"|textfont="RajdhaniMono"/;
     for (const root of [PLUGINS_ROOT, join(SRC_ROOT, "orchestrator")]) {
       for (const file of collectTsFiles(root)) {
         const content = readFileSync(file, "utf8");

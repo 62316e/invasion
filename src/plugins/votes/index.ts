@@ -228,11 +228,23 @@ export const votesPlugin = definePlugin({
       login: string,
       choice: "yes" | "no",
       reply: (msg: string) => Promise<void>,
-      broadcast: (msg: string) => Promise<void>
+      broadcast: (msg: string) => Promise<void>,
+      fromChat = true
     ): Promise<void> => {
       const server = sdk.servers.get(serverId);
       if (!server) return;
       const t = sdk.getTheme(serverId);
+      const current = votes.getActiveVote(serverId);
+      if (current) {
+        const alreadySame =
+          choice === "yes" ? current.yesLogins.includes(login) : current.noLogins.includes(login);
+        if (alreadySame) {
+          if (fromChat) {
+            await reply(`${t.chat.muted}You already voted ${choice}.`);
+          }
+          return;
+        }
+      }
       const eligible = Math.max(1, sdk.players.getOnline(serverId).length);
       const res = votes.castVote(serverId, login, choice, eligible);
       if (!res.accepted || !res.vote) {
@@ -270,7 +282,8 @@ export const votesPlugin = definePlugin({
         actionCtx.login,
         "yes",
         (msg) => server.sendChatToLogin(actionCtx.login, msg),
-        (msg) => server.sendChat(msg)
+        (msg) => server.sendChat(msg),
+        false
       );
     });
 
@@ -282,7 +295,8 @@ export const votesPlugin = definePlugin({
         actionCtx.login,
         "no",
         (msg) => server.sendChatToLogin(actionCtx.login, msg),
-        (msg) => server.sendChat(msg)
+        (msg) => server.sendChat(msg),
+        false
       );
     });
 

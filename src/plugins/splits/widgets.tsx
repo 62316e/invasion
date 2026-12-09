@@ -24,11 +24,11 @@ export interface SplitsWidgetView {
 export function renderBestCheckpointsWidget(view: BestCheckpointsWidgetView): ManiaLinkNode {
   const { theme } = view.placement;
   const visible = view.items.slice(0, 12);
-  const pillW = 28.5;
-  const pillH = 4.5;
+  const pillW = 35;
+  const pillH = 5;
   const midY = -pillH / 2;
-  const stepX = 29.6;
-  const stepY = 5.3;
+  const stepX = 35;
+  const stepY = 5;
 
   return (
     <MovableFrame placement={view.placement} disableEntrance>
@@ -46,12 +46,12 @@ export function renderBestCheckpointsWidget(view: BestCheckpointsWidgetView): Ma
           <label
             pos={`${pillW / 2} ${midY}`}
             z-index={1}
-            size={`${pillW - 2} 3.2`}
+            size={`${pillW - 2} 4`}
             halign="center"
             valign="center2"
+            style={BRAND_UI.fontStyle}
             text={`${theme.chat.muted}Best Checkpoints`}
-            textsize={0.78}
-            textfont="RajdhaniMono"
+            textsize={BRAND_UI.bodyTextSize}
           />
         </frame>
       ) : (
@@ -70,30 +70,34 @@ export function renderBestCheckpointsWidget(view: BestCheckpointsWidgetView): Ma
                 opacity={BRAND_UI.cardOpacity}
               />
               <label
-                pos={`1.4 ${midY}`}
+                pos={`4.0 ${midY}`}
                 z-index={1}
-                size="3.8 3.2"
+                size="3 4"
+                halign="right"
                 valign="center2"
-                text={`${theme.chat.accent}${item.index}.`}
-                textsize={0.78}
-                textfont="RajdhaniMono"
+                style={BRAND_UI.fontStyle}
+                text={`${theme.chat.text}${item.index}.`}
+                textsize={BRAND_UI.bodyTextSize}
               />
               <label
-                pos={`5.3 ${midY}`}
+                pos={`4.5 ${midY}`}
                 z-index={1}
-                size="9.0 3.2"
+                size="9 4"
+                halign="left"
                 valign="center2"
+                style={BRAND_UI.fontStyle}
                 text={`${theme.chat.text}${item.formattedTime}`}
-                textsize={0.78}
-                textfont="RajdhaniMono"
+                textsize={BRAND_UI.bodyTextSize}
               />
               <label
-                pos={`14.6 ${midY}`}
+                pos={`14.0 ${midY}`}
                 z-index={1}
-                size="12.8 3.2"
+                size="20 4"
+                halign="left"
                 valign="center2"
+                style={BRAND_UI.fontStyle}
                 text={`${theme.chat.text}${item.holderName}`}
-                textsize={0.75}
+                textsize={BRAND_UI.bodyTextSize}
               />
             </frame>
           );
@@ -251,13 +255,13 @@ export function renderSplitsWidget(view: SplitsWidgetView): ManiaLinkNode {
           z-index={1}
           size={`${width} ${height}`}
           bgcolor={theme.hex.splitFaster}
-          opacity={0.65}
+          opacity={0.5}
         />
         <label
           id="splits_target"
           pos={`${width / 2} 0`}
           z-index={2}
-          size={`${width - 4} ${height}`}
+          size={`${width - 2} ${height}`}
           halign="center"
           valign="center2"
           text="$s-0:00.000"

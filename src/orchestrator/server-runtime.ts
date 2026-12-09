@@ -176,11 +176,12 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
 
   const applyCustomUiProperties = async (hideNative: boolean): Promise<void> => {
     const visible = hideNative ? "false" : "true";
+    const countdownPos = hideNative ? "115. -60. 10." : "153. -7. 5.";
     const isSm = titleId.toLowerCase().startsWith("sm");
     const eventName = isSm ? "Shootmania.UI.SetProperties" : "Trackmania.UI.SetProperties";
     const xml = isSm
       ? `<ui_properties><map_info visible="${visible}" /><endmap_ladder_recap visible="${visible}" /></ui_properties>`
-      : `<ui_properties><map_info visible="${visible}" pos="-160. 80. 150." /><personal_best_and_rank visible="${visible}" pos="157. -24. 5." /><position visible="${visible}" pos="150.5 -53. 10." /><endmap_ladder_recap visible="${visible}" /></ui_properties>`;
+      : `<ui_properties><map_info visible="${visible}" pos="-160. 80. 150." /><countdown visible="true" pos="${countdownPos}" /><personal_best_and_rank visible="${visible}" pos="157. -24. 5." /><position visible="${visible}" pos="150.5 -53. 10." /><endmap_ladder_recap visible="${visible}" /></ui_properties>`;
     try {
       await rpc.call("TriggerModeScriptEventArray", eventName, [xml]);
     } catch (error) {
@@ -516,6 +517,14 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
 
     async forceSpectator(login: string, mode: 0 | 1 | 2 = 1): Promise<void> {
       await rpc.call("ForceSpectator", login, mode);
+    },
+
+    async sendNoticeToLogin(login: string, message: string, avatarLogin = "", variant = 2): Promise<void> {
+      try {
+        await rpc.call("SendNoticeToLogin", login, message, avatarLogin, variant);
+      } catch (error) {
+        logger.debug("SendNoticeToLogin skipped", { login, error: String(error) });
+      }
     },
 
     async endRound(): Promise<void> {

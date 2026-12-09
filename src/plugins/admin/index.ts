@@ -673,6 +673,7 @@ export const adminPlugin = definePlugin({
               return;
             }
             const reason = cmd.args.slice(2).join(" ").trim() || "Please follow the server rules.";
+            await server.sendNoticeToLogin(target, `${t.chat.warning}WARNING: ${t.chat.text}${reason}`, cmd.login, 2);
             await server.sendChatToLogin(target, `${t.chat.warning}[WARNING] ${t.chat.text}${reason}`);
             await cmd.broadcast(
               `Admin ${adminLabel} warned ${sdk.formatPlayer(cmd.serverId, target)}: ${t.chat.warning}${reason}`

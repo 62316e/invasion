@@ -1,0 +1,30 @@
+export interface ChatCommandContext {
+  readonly serverId: string;
+  readonly login: string;
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly rawText: string;
+  reply(message: string): Promise<void>;
+  broadcast(message: string): Promise<void>;
+}
+
+export interface ChatCommandDefinition {
+  readonly name: string;
+  readonly aliases?: readonly string[];
+  readonly summary: string;
+  readonly usage?: string;
+  execute(context: ChatCommandContext): Promise<void> | void;
+}
+
+export interface ParsedCommand {
+  readonly command: string;
+  readonly args: readonly string[];
+}
+
+export interface ChatRouter {
+  register(definition: ChatCommandDefinition): void;
+  list(): readonly ChatCommandDefinition[];
+  parse(text: string): ParsedCommand | null;
+  dispatch(context: Omit<ChatCommandContext, "command" | "args">): Promise<boolean>;
+  stripFormatting(text: string): string;
+}

@@ -1,0 +1,324 @@
+import type {
+  ManiaLinkNode,
+  PodiumRankingWidgetView,
+  RecordsWidgetView,
+  RecordsWindowView,
+} from "../../contracts/index.ts";
+import { MovableFrame } from "./movable-wrapper.tsx";
+import { ActionButton, BRAND_UI, RoundedCard, RoundedHeader } from "./primitives.tsx";
+
+export function renderRecordsCard(view: RecordsWidgetView): ManiaLinkNode {
+  const { width, theme, assetsBaseUrl } = view.placement;
+  const headerH = 6.2;
+  const rowH = BRAND_UI.tableRowHeight;
+  const selectedRowH = BRAND_UI.tableSelectedRowHeight;
+  const rowPitch = rowH + BRAND_UI.tableRowGap;
+  const midY = -rowH / 2;
+  const selectedOffset = (selectedRowH - rowH) / 2;
+  const gapDividerExtra = 1.6;
+  let dividerCount = 0;
+  for (let i = 1; i < view.rows.length; i++) {
+    const prev = view.rows[i - 1];
+    const curr = view.rows[i];
+    if (prev && curr && curr.rank > prev.rank + 1) {
+      dividerCount++;
+    }
+  }
+  const contentHeight =
+    view.rows.length === 0 ? 15.5 : headerH + 2.8 + view.rows.length * rowPitch + dividerCount * gapDividerExtra + 2.2;
+  const placement = { ...view.placement, height: contentHeight };
+  const titleHex = view.accentColor.slice(0, 6);
+  const icon = view.widgetId === "dedimania" ? "globe" : "trophy";
+
+  let extraOffset = 0;
+
+  return (
+    <MovableFrame placement={placement}>
+      <RoundedCard width={width} height={contentHeight} theme={theme} assetsBaseUrl={assetsBaseUrl}>
+        <RoundedHeader
+          width={width}
+          height={headerH}
+          title={view.title}
+          titleColorHex={titleHex}
+          icon={icon}
+          theme={theme}
+          assetsBaseUrl={assetsBaseUrl}
+          action={view.openWindowAction}
+        />
+        {view.rows.length === 0 ? (
+          <label
+            pos={`${width / 2} ${-headerH - 4.8}`}
+            z-index={2}
+            size={`${width - 4} 4`}
+            halign="center"
+            valign="center2"
+            text={`${theme.chat.muted}No records yet`}
+            textsize={1.1}
+          />
+        ) : (
+          view.rows.map((row, idx) => {
+            const prev = idx > 0 ? view.rows[idx - 1] : undefined;
+            const hasJump = Boolean(prev && row.rank > prev.rank + 1);
+            const dividerY = -(headerH + 2.4 + idx * rowPitch + extraOffset + 0.35);
+            if (hasJump) {
+              extraOffset += gapDividerExtra;
+            }
+            const y = -(headerH + 2.4 + idx * rowPitch + extraOffset);
+            return (
+              <>
+                {hasJump ? (
+                  <quad
+                    pos={`2.6 ${dividerY}`}
+                    z-index={2}
+                    size={`${width - 5.2} 0.25`}
+                    bgcolor={`${theme.hex.muted}55`}
+                  />
+                ) : null}
+                <frame pos={`1.8 ${y}`} z-index={2}>
+                  {row.isCurrentPlayer ? (
+                    <quad
+                      pos={`0 ${selectedOffset}`}
+                      z-index={0}
+                      size={`${width - 3.6} ${selectedRowH}`}
+                      bgcolor={view.highlightColor}
+                    />
+                  ) : null}
+                  <label
+                    pos={`1.0 ${midY}`}
+                    z-index={1}
+                    size="5.5 3.8"
+                    valign="center2"
+                    text={`${theme.chat.accent}${row.rank}.`}
+                    textsize={1.05}
+                  />
+                  <label
+                    pos={`6.8 ${midY}`}
+                    z-index={1}
+                    size="12 3.8"
+                    valign="center2"
+                    text={`${theme.chat.text}${row.formattedTime}`}
+                    textsize={1.05}
+                    textfont="RajdhaniMono"
+                  />
+                  <label
+                    pos={`19.2 ${midY}`}
+                    z-index={1}
+                    size={`${width - 23.2} 3.8`}
+                    valign="center2"
+                    text={`${theme.chat.text}${row.displayName}`}
+                    textsize={1.05}
+                  />
+                </frame>
+              </>
+            );
+          })
+        )}
+      </RoundedCard>
+    </MovableFrame>
+  );
+}
+
+export function renderRankingCard(view: PodiumRankingWidgetView): ManiaLinkNode {
+  const { width, theme, assetsBaseUrl } = view.placement;
+  const headerH = 6.2;
+  const rowH = BRAND_UI.tableRowHeight;
+  const selectedRowH = BRAND_UI.tableSelectedRowHeight;
+  const rowPitch = rowH + BRAND_UI.tableRowGap;
+  const midY = -rowH / 2;
+  const selectedOffset = (selectedRowH - rowH) / 2;
+  const contentHeight = view.rows.length === 0 ? 15.5 : headerH + 2.8 + view.rows.length * rowPitch + 2.2;
+  const placement = { ...view.placement, height: contentHeight };
+  const titleHex = view.accentColor.slice(0, 6);
+
+  return (
+    <MovableFrame placement={placement}>
+      <RoundedCard width={width} height={contentHeight} theme={theme} assetsBaseUrl={assetsBaseUrl}>
+        <RoundedHeader
+          width={width}
+          height={headerH}
+          title={view.title}
+          titleColorHex={titleHex}
+          icon={view.icon}
+          theme={theme}
+          assetsBaseUrl={assetsBaseUrl}
+        />
+        {view.rows.length === 0 ? (
+          <label
+            pos={`${width / 2} ${-headerH - 4.8}`}
+            z-index={2}
+            size={`${width - 4} 4`}
+            halign="center"
+            valign="center2"
+            text={`${theme.chat.muted}${view.emptyLabel}`}
+            textsize={1.05}
+          />
+        ) : (
+          view.rows.map((row, idx) => {
+            const y = -(headerH + 2.4 + idx * rowPitch);
+            return (
+              <frame pos={`1.8 ${y}`} z-index={2}>
+                {row.isCurrentPlayer ? (
+                  <quad
+                    pos={`0 ${selectedOffset}`}
+                    z-index={0}
+                    size={`${width - 3.6} ${selectedRowH}`}
+                    bgcolor={view.highlightColor}
+                  />
+                ) : null}
+                <label
+                  pos={`1.0 ${midY}`}
+                  z-index={1}
+                  size="5.0 3.8"
+                  valign="center2"
+                  text={`${theme.chat.accent}${row.rank}.`}
+                  textsize={1.05}
+                />
+                <label
+                  pos={`6.4 ${midY}`}
+                  z-index={1}
+                  size="12.6 3.8"
+                  valign="center2"
+                  text={`${theme.chat.text}${row.formattedValue}`}
+                  textsize={1.0}
+                  textfont="RajdhaniMono"
+                />
+                <label
+                  pos={`19.4 ${midY}`}
+                  z-index={1}
+                  size={`${width - 23.2} 3.8`}
+                  valign="center2"
+                  text={`${theme.chat.text}${row.displayName}`}
+                  textsize={1.05}
+                />
+              </frame>
+            );
+          })
+        )}
+      </RoundedCard>
+    </MovableFrame>
+  );
+}
+
+export function renderRecordsWindow(view: RecordsWindowView): ManiaLinkNode {
+  const { theme, assetsBaseUrl } = view;
+  const w = 112;
+  const h = 88;
+  const left = -w / 2;
+  const top = h / 2;
+  const rowH = BRAND_UI.tableRowHeight;
+  const selectedRowH = BRAND_UI.tableSelectedRowHeight;
+  const rowPitch = rowH + BRAND_UI.tableRowGap;
+  const midY = -rowH / 2;
+  const selectedOffset = (selectedRowH - rowH) / 2;
+  const titleHex = view.headerColor.slice(0, 6);
+  const icon = view.title.toLowerCase().includes("dedimania") ? "globe" : "trophy";
+
+  return (
+    <frame pos={`${left} ${top}`} z-index={30}>
+      <RoundedCard width={w} height={h} theme={theme} assetsBaseUrl={assetsBaseUrl} opacity={BRAND_UI.windowOpacity}>
+        <RoundedHeader
+          width={w - 8.5}
+          height={7.6}
+          title={view.title}
+          titleColorHex={titleHex}
+          icon={icon}
+          theme={theme}
+          assetsBaseUrl={assetsBaseUrl}
+        />
+        <ActionButton
+          posX={w - 8.4}
+          posY={-1.6}
+          width={6.8}
+          height={6.8}
+          icon="x"
+          iconColorHex={theme.hex.text}
+          theme={theme}
+          assetsBaseUrl={assetsBaseUrl}
+          action={view.closeAction}
+          zIndex={4}
+        />
+        {view.rows.map((row, idx) => {
+          const y = -(10.8 + idx * rowPitch);
+          return (
+            <frame pos={`2.6 ${y}`} z-index={2}>
+              {row.isCurrentPlayer ? (
+                <quad
+                  pos={`0 ${selectedOffset}`}
+                  z-index={0}
+                  size={`${w - 5.2} ${selectedRowH}`}
+                  bgcolor={view.highlightColor}
+                />
+              ) : null}
+              <label
+                pos={`2 ${midY}`}
+                z-index={1}
+                size="10 4.0"
+                valign="center2"
+                text={`${theme.chat.accent}${row.rank}.`}
+                textsize={1.1}
+              />
+              <label
+                pos={`14 ${midY}`}
+                z-index={1}
+                size="22 4.0"
+                valign="center2"
+                text={`${theme.chat.text}${row.formattedTime}`}
+                textsize={1.1}
+                textfont="RajdhaniMono"
+              />
+              <label
+                pos={`38 ${midY}`}
+                z-index={1}
+                size="68 4.0"
+                valign="center2"
+                text={`${theme.chat.text}${row.displayName}`}
+                textsize={1.1}
+              />
+            </frame>
+          );
+        })}
+        <frame pos={`0 ${-(h - 8.6)}`} z-index={3}>
+          {view.prevAction ? (
+            <ActionButton
+              posX={2.8}
+              posY={-1.0}
+              width={22}
+              height={5.8}
+              label="PREV"
+              icon="chevron-left"
+              iconColorHex={theme.hex.text}
+              theme={theme}
+              assetsBaseUrl={assetsBaseUrl}
+              action={view.prevAction}
+              textSize={1.1}
+            />
+          ) : null}
+          <label
+            pos={`${w / 2} -3.9`}
+            z-index={1}
+            size="30 5"
+            halign="center"
+            valign="center2"
+            text={`${theme.chat.muted}Page ${view.page} / ${view.totalPages}`}
+            textsize={1.2}
+          />
+          {view.nextAction ? (
+            <ActionButton
+              posX={w - 24.8}
+              posY={-1.0}
+              width={22}
+              height={5.8}
+              label="NEXT"
+              icon="chevron-right"
+              iconColorHex={theme.hex.text}
+              theme={theme}
+              assetsBaseUrl={assetsBaseUrl}
+              action={view.nextAction}
+              textSize={1.1}
+            />
+          ) : null}
+        </frame>
+      </RoundedCard>
+    </frame>
+  );
+}

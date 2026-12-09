@@ -1,0 +1,4 @@
+#!/bin/sh
+set -e
+bun run scripts/bump-version.ts >/dev/null
+git add package.json

@@ -1,0 +1,598 @@
+import type { ThemeToken } from "../../contracts/index.ts";
+import { PERMISSIONS } from "../../modules/admin-groups/index.ts";
+import {
+  definePlugin,
+  formatSecondsClock,
+  mapLapCount,
+  type LocalRecordStore,
+  type VoteManager,
+} from "../../sdk/index.ts";
+
+export const adminPlugin = definePlugin({
+  name: "admin",
+  setup(sdk) {
+    const infoTimers = new Map<string, ReturnType<typeof setInterval>>();
+    const infoCursors = new Map<string, number>();
+
+    sdk.events.on("serverSync", ({ server }) => {
+      const existing = infoTimers.get(server.id);
+      if (existing) {
+        clearInterval(existing);
+      }
+      const timer = setInterval(() => {
+        if (server.snapshot().state !== "connected") {
+          return;
+        }
+        const messages = sdk.settings.getEffective<string[]>(server.id, "info", "messages", []);
+        if (!Array.isArray(messages) || messages.length === 0) {
+          return;
+        }
+        const intervalSec = Math.max(15, sdk.settings.getEffective<number>(server.id, "info", "intervalSec", 180));
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (nowSec % intervalSec >= 15) {
+          return;
+        }
+        const cursor = infoCursors.get(server.id) ?? 0;
+        const msg = messages[cursor % messages.length];
+        infoCursors.set(server.id, cursor + 1);
+        if (typeof msg === "string" && msg.trim().length > 0) {
+          const t = sdk.getTheme(server.id);
+          void server.sendChat(`${t.chat.info}${msg}`).catch((error) => {
+            sdk.logger.warn("InfoMessage broadcast failed", { serverId: server.id, error: String(error) });
+          });
+        }
+      }, 15000);
+      infoTimers.set(server.id, timer);
+    });
+
+    sdk.events.on("serverStop", ({ server }) => {
+      const timer = infoTimers.get(server.id);
+      if (timer) {
+        clearInterval(timer);
+        infoTimers.delete(server.id);
+      }
+    });
+
+    sdk.events.on("mapBegin", async ({ server, map }) => {
+      if (!map || map.authorTime <= 0) {
+        return;
+      }
+      const enabled = sdk.settings.getEffective<boolean>(server.id, "autotime", "enabled", false);
+      if (!enabled) {
+        return;
+      }
+      const multiplier = sdk.settings.getEffective<number>(server.id, "autotime", "multiplier", 7);
+      const minSec = sdk.settings.getEffective<number>(server.id, "autotime", "minSec", 180);
+      const maxSec = sdk.settings.getEffective<number>(server.id, "autotime", "maxSec", 600);
+      const computed = Math.max(minSec, Math.min(maxSec, Math.round((map.authorTime / 1000) * multiplier)));
+      try {
+        await server.rpc.call("SetModeScriptSettings", { S_TimeLimit: computed });
+        const t = sdk.getTheme(server.id);
+        await server.sendChat(`${t.chat.info}Autotime set map limit to ${t.chat.accent}${formatSecondsClock(computed)}`);
+      } catch (error) {
+        sdk.logger.warn("Autotime SetModeScriptSettings failed", {
+          serverId: server.id,
+          computed,
+          error: String(error),
+        });
+      }
+    });
+
+    sdk.events.on("playerConnect", async ({ server, login, isSpectator }) => {
+      const announce = sdk.settings.getEffective<boolean>(server.id, "chat", "joinLeave", true);
+      if (!announce) return;
+      const t = sdk.getTheme(server.id);
+      const playerLabel = sdk.formatPlayer(server.id, login, t.chat.muted);
+      const role = isSpectator ? " (spectator)" : "";
+      await server.sendChat(`${playerLabel} ${t.chat.success}joined${t.chat.muted}${role}.`);
+    });
+
+    sdk.events.on("playerDisconnect", async ({ server, login }) => {
+      const announce = sdk.settings.getEffective<boolean>(server.id, "chat", "joinLeave", true);
+      if (!announce) return;
+      const t = sdk.getTheme(server.id);
+      const playerLabel = sdk.formatPlayer(server.id, login, t.chat.muted);
+      await server.sendChat(`${playerLabel} ${t.chat.muted}left the server.`);
+    });
+
+    sdk.manialink.registerAction("inv:win:close", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (server) {
+        await sdk.hud.closeWindow(server, actionCtx.login);
+      }
+    });
+
+    sdk.manialink.registerActionPrefix("inv:hud:save:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server) return;
+      const widgetId = actionCtx.action.slice("inv:hud:save:".length);
+      const posX = Number.parseFloat(actionCtx.entries.pos_x ?? "");
+      const posY = Number.parseFloat(actionCtx.entries.pos_y ?? "");
+      if (!Number.isFinite(posX) || !Number.isFinite(posY)) {
+        return;
+      }
+      const saved = sdk.hud.store.savePosition({
+        playerLogin: actionCtx.login,
+        gameMode: "default",
+        widgetId,
+        posX,
+        posY,
+      });
+      await server.sendChatToLogin(actionCtx.login, `Saved ${widgetId} position (${saved.posX}, ${saved.posY}).`);
+      await sdk.hud.renderPlayer(server, actionCtx.login, true);
+    });
+
+    sdk.chat.register({
+      name: "hud",
+      summary: "HUD layout controls (/hud move|lock|reset|hide|show|pos)",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        if (!server) return;
+        const t = sdk.getTheme(cmd.serverId);
+        const sub = (cmd.args[0] ?? "").toLowerCase();
+        if (sub === "move") {
+          sdk.hud.store.setMoveMode(cmd.serverId, cmd.login, true);
+          await sdk.hud.renderPlayer(server, cmd.login, true);
+          await cmd.reply(
+            `${t.chat.info}HUD move mode enabled — drag widgets with your mouse, then type ${t.chat.accent}/hud lock${t.chat.text}.`
+          );
+          return;
+        }
+        if (sub === "lock") {
+          sdk.hud.store.setMoveMode(cmd.serverId, cmd.login, false);
+          await sdk.hud.renderPlayer(server, cmd.login, true);
+          await cmd.reply(`${t.chat.success}HUD locked.`);
+          return;
+        }
+        if (sub === "reset") {
+          sdk.hud.store.resetPlayer(cmd.login);
+          sdk.hud.store.setMoveMode(cmd.serverId, cmd.login, false);
+          await sdk.hud.renderPlayer(server, cmd.login, true);
+          await cmd.reply(`${t.chat.success}HUD positions reset to defaults.`);
+          return;
+        }
+        if (sub === "hide" || sub === "show") {
+          const widgetId = cmd.args[1] ?? "";
+          const ok = sdk.hud.store.setVisibility(cmd.login, "default", widgetId, sub === "show");
+          if (!ok) {
+            const valid = sdk.hud.store
+              .listDefaults()
+              .map((d) => d.widgetId)
+              .join(", ");
+            await cmd.reply(`${t.chat.warning}Unknown widget "${widgetId}". Available: ${t.chat.accent}${valid}`);
+            return;
+          }
+          await sdk.hud.renderPlayer(server, cmd.login, true);
+          await cmd.reply(`Widget ${t.chat.accent}${widgetId}${t.chat.text} ${sub === "show" ? "shown" : "hidden"}.`);
+          return;
+        }
+        if (sub === "pos") {
+          const widgetId = cmd.args[1] ?? "";
+          const x = Number.parseFloat(cmd.args[2] ?? "");
+          const y = Number.parseFloat(cmd.args[3] ?? "");
+          if (!widgetId || !Number.isFinite(x) || !Number.isFinite(y)) {
+            await cmd.reply(`Usage: ${t.chat.accent}/hud pos <widgetId> <x> <y>`);
+            return;
+          }
+          const saved = sdk.hud.store.savePosition({
+            playerLogin: cmd.login,
+            gameMode: "default",
+            widgetId,
+            posX: x,
+            posY: y,
+          });
+          await sdk.hud.renderPlayer(server, cmd.login, true);
+          await cmd.reply(`Moved ${t.chat.accent}${widgetId}${t.chat.text} to (${saved.posX}, ${saved.posY}).`);
+          return;
+        }
+        const valid = sdk.hud.store
+          .listDefaults()
+          .map((d) => d.widgetId)
+          .join(", ");
+        await cmd.reply(
+          `Usage: ${t.chat.accent}/hud move | lock | reset | hide <id> | show <id> | pos <id> <x> <y> ${t.chat.muted}(${valid})`
+        );
+      },
+    });
+
+    sdk.chat.register({
+      name: "theme",
+      summary: "Configure server theme colors (/theme list|set|reset)",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        if (!server) return;
+        const t = sdk.getTheme(cmd.serverId);
+        const sub = (cmd.args[0] ?? "list").toLowerCase();
+        const validTokens = Object.keys(sdk.theme.defaults) as ThemeToken[];
+
+        if (sub === "list") {
+          const preview = validTokens
+            .map((token) => `${t.chat[token]}${token}${t.chat.muted}(#${t.hex[token]})`)
+            .join(" ");
+          const colorNames = Object.keys(sdk.theme.palette).join(", ");
+          await cmd.reply(`Theme: ${preview} ${t.chat.muted}| Colors: ${colorNames}`);
+          return;
+        }
+
+        if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.SETTINGS_EDIT)) {
+          await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.SETTINGS_EDIT}).`);
+          return;
+        }
+
+        if (sub === "set") {
+          const token = cmd.args[1] as ThemeToken | undefined;
+          const colorArg = cmd.args[2] ?? "";
+          const scope = cmd.args[3] === "global" ? "global" : cmd.serverId;
+          if (!token || !validTokens.includes(token)) {
+            await cmd.reply(`${t.chat.warning}Invalid token. Available: ${validTokens.join(", ")}`);
+            return;
+          }
+          const parsed = sdk.theme.parseColorToHex(colorArg);
+          if (!parsed) {
+            await cmd.reply(
+              `${t.chat.warning}Invalid color "${colorArg}". Use a named color (${Object.keys(sdk.theme.palette).join(", ")}) or #RRGGBB.`
+            );
+            return;
+          }
+          sdk.settings.set(scope, "theme", token, parsed);
+          await sdk.hud.renderServer(server, true);
+          const updated = sdk.getTheme(cmd.serverId);
+          await cmd.reply(
+            `${updated.chat.success}Updated theme.${token} (${scope}) to ${updated.chat[token]}#${parsed}${updated.chat.text}.`
+          );
+          return;
+        }
+
+        if (sub === "reset") {
+          const scope = cmd.args[1] === "global" ? "global" : cmd.serverId;
+          for (const token of validTokens) {
+            sdk.settings.remove(scope, "theme", token);
+          }
+          await sdk.hud.renderServer(server, true);
+          await cmd.reply(`${t.chat.success}Reset theme (${scope}) to defaults.`);
+          return;
+        }
+
+        await cmd.reply(
+          `Usage: ${t.chat.accent}/theme list | /theme set <token> <color> [global] | /theme reset [global]`
+        );
+      },
+    });
+
+    sdk.chat.register({
+      name: "admin",
+      summary:
+        "Admin commands (skip, res, extend, pass, cancel, kick, ban, mute, forcespec, delrec, group, autotime, info, joinleave)",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        if (!server) return;
+        const t = sdk.getTheme(cmd.serverId);
+        const action = (cmd.args[0] ?? "").toLowerCase();
+        if (!action) {
+          await cmd.reply(
+            `Usage: ${t.chat.accent}/admin <skip|res|extend|pass|cancel|kick|ban|mute|unmute|forcespec|forceplay|delrec|group|autotime|info|joinleave>`
+          );
+          return;
+        }
+
+        const requirePerm = async (permission: string): Promise<boolean> => {
+          if (!sdk.hasPermission(cmd.serverId, cmd.login, permission)) {
+            await cmd.reply(`${t.chat.error}Permission denied (${permission}).`);
+            return false;
+          }
+          return true;
+        };
+
+        const adminLabel = sdk.formatPlayer(cmd.serverId, cmd.login);
+
+        switch (action) {
+          case "skip":
+            if (!(await requirePerm(PERMISSIONS.MAP_SKIP))) return;
+            await cmd.broadcast(`Admin ${adminLabel} skipped the map.`);
+            await server.skipMap();
+            break;
+          case "res":
+          case "restart":
+            if (!(await requirePerm(PERMISSIONS.MAP_RESTART))) return;
+            await cmd.broadcast(`Admin ${adminLabel} restarted the map.`);
+            await server.restartMap();
+            break;
+          case "extend": {
+            if (!(await requirePerm(PERMISSIONS.MAP_EXTEND))) return;
+            let amount: number | undefined;
+            if (cmd.args[1] !== undefined) {
+              const parsed = Number.parseFloat(cmd.args[1]);
+              if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 120) {
+                await cmd.reply(`${t.chat.warning}Invalid amount "${cmd.args[1]}".`);
+                return;
+              }
+              amount = parsed;
+            }
+            const res = await server.extendLimit(amount);
+            if (!res.ok) {
+              await cmd.reply(`${t.chat.warning}${res.reason}`);
+              return;
+            }
+            if (res.kind === "time") {
+              await cmd.broadcast(
+                `Admin ${adminLabel} extended time limit by ${t.chat.accent}${formatSecondsClock(res.addedSeconds)} ${t.chat.muted}(${formatSecondsClock(res.newLimit)})`
+              );
+            } else {
+              await cmd.broadcast(
+                `Admin ${adminLabel} extended points limit by ${t.chat.accent}${res.addedPoints} ${t.chat.muted}(${res.newLimit})`
+              );
+            }
+            break;
+          }
+          case "pass": {
+            if (!(await requirePerm(PERMISSIONS.VOTE_MANAGE))) return;
+            const votes = sdk.services.get<VoteManager>("votes");
+            const passed = votes?.passVote(cmd.serverId) ?? null;
+            if (!passed) {
+              await cmd.reply(`${t.chat.muted}No active vote.`);
+              return;
+            }
+            if (passed.kind === "skip") {
+              await cmd.broadcast(`${t.chat.success}Vote passed: skipping map!`);
+              await server.skipMap();
+            } else if (passed.kind === "restart") {
+              await cmd.broadcast(`${t.chat.success}Vote passed: restarting map!`);
+              await server.restartMap();
+            }
+            break;
+          }
+          case "cancel": {
+            if (!(await requirePerm(PERMISSIONS.VOTE_MANAGE))) return;
+            const votes = sdk.services.get<VoteManager>("votes");
+            const cancelled = votes?.cancelVote(cmd.serverId) ?? null;
+            if (!cancelled) {
+              await cmd.reply(`${t.chat.muted}No active vote.`);
+              return;
+            }
+            await cmd.broadcast(`Admin ${adminLabel} cancelled the vote.`);
+            break;
+          }
+          case "kick": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_KICK))) return;
+            const target = cmd.args[1];
+            if (!target) {
+              await cmd.reply(`Usage: ${t.chat.accent}/admin kick <login> [reason]`);
+              return;
+            }
+            await server.kickPlayer(target, cmd.args.slice(2).join(" "));
+            await cmd.broadcast(`Admin ${adminLabel} kicked ${sdk.formatPlayer(cmd.serverId, target)}.`);
+            break;
+          }
+          case "ban": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_BAN))) return;
+            const target = cmd.args[1];
+            if (!target) {
+              await cmd.reply(`Usage: ${t.chat.accent}/admin ban <login> [reason]`);
+              return;
+            }
+            await server.banPlayer(target, cmd.args.slice(2).join(" "));
+            await cmd.broadcast(`Admin ${adminLabel} banned ${sdk.formatPlayer(cmd.serverId, target)}.`);
+            break;
+          }
+          case "mute": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_MUTE))) return;
+            const target = cmd.args[1];
+            if (!target) {
+              await cmd.reply(`Usage: ${t.chat.accent}/admin mute <login>`);
+              return;
+            }
+            await server.mutePlayer(target);
+            await cmd.broadcast(`Admin ${adminLabel} muted ${sdk.formatPlayer(cmd.serverId, target)}.`);
+            break;
+          }
+          case "unmute": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_MUTE))) return;
+            const target = cmd.args[1];
+            if (!target) {
+              await cmd.reply(`Usage: ${t.chat.accent}/admin unmute <login>`);
+              return;
+            }
+            await server.unmutePlayer(target);
+            await cmd.broadcast(`Admin ${adminLabel} unmuted ${sdk.formatPlayer(cmd.serverId, target)}.`);
+            break;
+          }
+          case "forcespec": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_FORCE_SPEC))) return;
+            const target = cmd.args[1];
+            if (!target) {
+              await cmd.reply(`Usage: ${t.chat.accent}/admin forcespec <login>`);
+              return;
+            }
+            await server.forceSpectator(target, 1);
+            await cmd.broadcast(`Admin ${adminLabel} moved ${sdk.formatPlayer(cmd.serverId, target)} to spectators.`);
+            break;
+          }
+          case "forceplay": {
+            if (!(await requirePerm(PERMISSIONS.PLAYER_FORCE_SPEC))) return;
+            const target = cmd.args[1];
+            if (!target) {
+              await cmd.reply(`Usage: ${t.chat.accent}/admin forceplay <login>`);
+              return;
+            }
+            await server.forceSpectator(target, 2);
+            await server.forceSpectator(target, 0);
+            await cmd.broadcast(`Admin ${adminLabel} released ${sdk.formatPlayer(cmd.serverId, target)} to play.`);
+            break;
+          }
+          case "group": {
+            if (!(await requirePerm(PERMISSIONS.ADMIN_MANAGE))) return;
+            const sub = (cmd.args[1] ?? "list").toLowerCase();
+            if (sub === "list") {
+              const groups = sdk.adminGroups.listGroups();
+              if (groups.length === 0) {
+                await cmd.reply(
+                  `${t.chat.muted}No admin groups configured. Create one with ${t.chat.accent}/admin group create <name>`
+                );
+                return;
+              }
+              const summary = groups
+                .map(
+                  (g) => `${t.chat.accent}${g.name}${t.chat.muted}(${g.scope}:${g.members.length}m,${g.permissions.length}p)`
+                )
+                .join(" | ");
+              await cmd.reply(`Admin Groups: ${summary}`);
+              return;
+            }
+            const groupName = cmd.args[2] ?? "";
+            if (sub === "create") {
+              if (!groupName) {
+                await cmd.reply(`Usage: ${t.chat.accent}/admin group create <name> [global|server]`);
+                return;
+              }
+              const scope = cmd.args[3] === "server" ? cmd.serverId : "global";
+              const created = sdk.adminGroups.createGroup(groupName, scope);
+              await cmd.reply(`${t.chat.success}Created admin group "${created.name}" (${created.scope}).`);
+              return;
+            }
+            const targetGroup =
+              sdk.adminGroups.listGroups(cmd.serverId).find((g) => g.name.toLowerCase() === groupName.toLowerCase()) ??
+              sdk.adminGroups.listGroups().find((g) => g.name.toLowerCase() === groupName.toLowerCase());
+            if (!targetGroup) {
+              await cmd.reply(`${t.chat.warning}Admin group "${groupName}" not found.`);
+              return;
+            }
+            if (sub === "delete") {
+              sdk.adminGroups.deleteGroup(targetGroup.name, targetGroup.scope);
+              await sdk.hud.renderServer(server, true);
+              await cmd.reply(`${t.chat.success}Deleted admin group "${targetGroup.name}".`);
+              return;
+            }
+            const arg = cmd.args[3] ?? "";
+            if (!arg) {
+              await cmd.reply(`Usage: ${t.chat.accent}/admin group ${sub} <group> <value>`);
+              return;
+            }
+            if (sub === "add") {
+              sdk.adminGroups.addMember(targetGroup.name, arg, targetGroup.scope);
+              await sdk.hud.renderServer(server, true);
+              await cmd.reply(`${t.chat.success}Added ${arg} to "${targetGroup.name}".`);
+              return;
+            }
+            if (sub === "remove") {
+              sdk.adminGroups.removeMember(targetGroup.name, arg, targetGroup.scope);
+              await sdk.hud.renderServer(server, true);
+              await cmd.reply(`${t.chat.success}Removed ${arg} from "${targetGroup.name}".`);
+              return;
+            }
+            if (sub === "grant") {
+              sdk.adminGroups.grantPermission(targetGroup.name, arg, targetGroup.scope);
+              await sdk.hud.renderServer(server, true);
+              await cmd.reply(`${t.chat.success}Granted "${arg}" to "${targetGroup.name}".`);
+              return;
+            }
+            if (sub === "revoke") {
+              sdk.adminGroups.revokePermission(targetGroup.name, arg, targetGroup.scope);
+              await sdk.hud.renderServer(server, true);
+              await cmd.reply(`${t.chat.success}Revoked "${arg}" from "${targetGroup.name}".`);
+              return;
+            }
+            await cmd.reply(`Usage: ${t.chat.accent}/admin group <list|create|delete|add|remove|grant|revoke>`);
+            break;
+          }
+          case "autotime": {
+            if (!(await requirePerm(PERMISSIONS.SETTINGS_EDIT))) return;
+            const sub = (cmd.args[1] ?? "status").toLowerCase();
+            if (sub === "on") {
+              const mult = Number.parseFloat(cmd.args[2] ?? "");
+              const minSec = Number.parseInt(cmd.args[3] ?? "", 10);
+              const maxSec = Number.parseInt(cmd.args[4] ?? "", 10);
+              sdk.settings.set(cmd.serverId, "autotime", "enabled", true);
+              if (Number.isFinite(mult) && mult > 0) sdk.settings.set(cmd.serverId, "autotime", "multiplier", mult);
+              if (Number.isFinite(minSec) && minSec >= 30) sdk.settings.set(cmd.serverId, "autotime", "minSec", minSec);
+              if (Number.isFinite(maxSec) && maxSec >= 60) sdk.settings.set(cmd.serverId, "autotime", "maxSec", maxSec);
+              await cmd.reply(`${t.chat.success}Autotime enabled for ${cmd.serverId}.`);
+              return;
+            }
+            if (sub === "off") {
+              sdk.settings.set(cmd.serverId, "autotime", "enabled", false);
+              await cmd.reply(`${t.chat.warning}Autotime disabled for ${cmd.serverId}.`);
+              return;
+            }
+            const enabled = sdk.settings.getEffective<boolean>(cmd.serverId, "autotime", "enabled", false);
+            const mult = sdk.settings.getEffective<number>(cmd.serverId, "autotime", "multiplier", 7);
+            const minSec = sdk.settings.getEffective<number>(cmd.serverId, "autotime", "minSec", 180);
+            const maxSec = sdk.settings.getEffective<number>(cmd.serverId, "autotime", "maxSec", 600);
+            await cmd.reply(
+              `Autotime: ${enabled ? `${t.chat.success}ON` : `${t.chat.muted}OFF`} ${t.chat.muted}(x${mult}, ${minSec}s..${maxSec}s)`
+            );
+            break;
+          }
+          case "info": {
+            if (!(await requirePerm(PERMISSIONS.SETTINGS_EDIT))) return;
+            const sub = (cmd.args[1] ?? "list").toLowerCase();
+            const current = sdk.settings.getEffective<string[]>(cmd.serverId, "info", "messages", []);
+            if (sub === "add") {
+              const msg = cmd.args.slice(2).join(" ").trim();
+              if (!msg) {
+                await cmd.reply(`Usage: ${t.chat.accent}/admin info add <message>`);
+                return;
+              }
+              sdk.settings.set(cmd.serverId, "info", "messages", [...current, msg]);
+              await cmd.reply(`${t.chat.success}Added info message (#${current.length + 1}).`);
+              return;
+            }
+            if (sub === "clear") {
+              sdk.settings.set(cmd.serverId, "info", "messages", []);
+              await cmd.reply(`${t.chat.warning}Cleared all info messages.`);
+              return;
+            }
+            if (sub === "interval") {
+              const sec = Number.parseInt(cmd.args[2] ?? "", 10);
+              if (!Number.isFinite(sec) || sec < 15) {
+                await cmd.reply(`Usage: ${t.chat.accent}/admin info interval <seconds>=15`);
+                return;
+              }
+              sdk.settings.set(cmd.serverId, "info", "intervalSec", sec);
+              await cmd.reply(`${t.chat.success}Info message interval set to ${sec}s.`);
+              return;
+            }
+            const intervalSec = sdk.settings.getEffective<number>(cmd.serverId, "info", "intervalSec", 180);
+            await cmd.reply(
+              `Info messages (${t.chat.accent}${current.length}${t.chat.text}, every ${intervalSec}s)${current.length > 0 ? `: ${current.join(" | ")}` : ""}`
+            );
+            break;
+          }
+          case "joinleave": {
+            if (!(await requirePerm(PERMISSIONS.SETTINGS_EDIT))) return;
+            const sub = (cmd.args[1] ?? "").toLowerCase();
+            if (sub !== "on" && sub !== "off") {
+              const enabled = sdk.settings.getEffective<boolean>(cmd.serverId, "chat", "joinLeave", true);
+              await cmd.reply(
+                `Join/Leave messages: ${enabled ? `${t.chat.success}ON` : `${t.chat.muted}OFF`} ${t.chat.muted}(/admin joinleave on|off)`
+              );
+              return;
+            }
+            sdk.settings.set(cmd.serverId, "chat", "joinLeave", sub === "on");
+            await cmd.reply(`${t.chat.success}Join/Leave messages turned ${sub.toUpperCase()}.`);
+            break;
+          }
+          case "delrec": {
+            if (!(await requirePerm(PERMISSIONS.RECORDS_DELETE))) return;
+            const target = cmd.args[1];
+            const map = server.snapshot().currentMap;
+            if (!target || !map) {
+              await cmd.reply(`Usage: ${t.chat.accent}/admin delrec <login>`);
+              return;
+            }
+            const localRecords = sdk.services.get<LocalRecordStore>("local-records");
+            const deleted = localRecords?.deleteRecord(map.uid, target, mapLapCount(map)) ?? false;
+            await cmd.reply(
+              deleted
+                ? `${t.chat.success}Deleted local record for ${sdk.formatPlayer(cmd.serverId, target, t.chat.success)}.`
+                : `${t.chat.muted}No record found for ${target}.`
+            );
+            break;
+          }
+          default:
+            await cmd.reply(`${t.chat.warning}Unknown admin action: ${action}`);
+            break;
+        }
+      },
+    });
+  },
+});

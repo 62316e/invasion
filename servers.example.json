@@ -1,0 +1,21 @@
+{
+  "databasePath": "data/invasion.sqlite",
+  "superAdmins": ["your_login"],
+  "statusHttp": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 8080
+  },
+  "servers": [
+    {
+      "id": "main",
+      "host": "127.0.0.1",
+      "port": 5000,
+      "login": "SuperAdmin",
+      "password": "SuperAdmin",
+      "apiVersion": "2013-04-16",
+      "reconnectDelayMs": 3000,
+      "maxReconnectDelayMs": 30000
+    }
+  ]
+}

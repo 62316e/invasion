@@ -1,0 +1,6 @@
+node_modules/
+data/
+servers.json
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

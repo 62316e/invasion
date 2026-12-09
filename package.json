@@ -1,0 +1,19 @@
+{
+  "name": "invasion",
+  "version": "0.1.30",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "stop": "bun run scripts/control.ts stop",
+    "status": "bun run scripts/control.ts status",
+    "health": "bun run scripts/control.ts health",
+    "test": "bun test",
+    "typecheck": "bunx tsc --noEmit",
+    "bump": "bun run scripts/bump-version.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.8.0"
+  }
+}

@@ -4,13 +4,17 @@ import { loadConfigFile } from "../src/orchestrator/config-loader.ts";
 const action = (process.argv[2] ?? "status").toLowerCase();
 const configPath = resolve(process.argv[3] ?? process.env.INVASION_CONFIG ?? "servers.json");
 const config = loadConfigFile(configPath);
-const host = config.statusHttp?.host ?? "127.0.0.1";
+const rawHost = config.statusHttp?.host ?? "127.0.0.1";
+const host = rawHost === "0.0.0.0" || rawHost === "::" ? "127.0.0.1" : rawHost;
 const port = config.statusHttp?.port ?? 8080;
 const baseUrl = `http://${host}:${port}`;
+const shutdownHeaders: Record<string, string> = config.statusHttp?.shutdownToken
+  ? { Authorization: `Bearer ${config.statusHttp.shutdownToken}` }
+  : {};
 
 try {
   if (action === "stop") {
-    const res = await fetch(`${baseUrl}/shutdown`, { method: "POST" });
+    const res = await fetch(`${baseUrl}/shutdown`, { method: "POST", headers: shutdownHeaders });
     if (!res.ok) {
       console.error(`Stop failed: HTTP ${res.status}`);
       process.exit(1);

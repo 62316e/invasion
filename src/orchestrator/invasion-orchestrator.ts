@@ -13,7 +13,7 @@ import type {
   StatusSnapshot,
   ThemeProvider,
 } from "../contracts/index.ts";
-import { createAdminGroupStore, PERMISSIONS } from "../modules/admin-groups/index.ts";
+import { createAdminGroupStore } from "../modules/admin-groups/index.ts";
 import { createChatRouter } from "../modules/chat/index.ts";
 import { xmlRpcCodec } from "../modules/gbx-rpc/index.ts";
 import { createHudStore } from "../modules/hud/index.ts";
@@ -79,22 +79,10 @@ export function createInvasionOrchestrator(
   const adminGroups = createAdminGroupStore(db);
   const globalSuperAdmins = new Set<string>(config.superAdmins ?? []);
   const serverSuperAdmins = new Map<string, Set<string>>();
-  if (globalSuperAdmins.size > 0) {
-    adminGroups.createGroup("SuperAdmin", "global");
-    adminGroups.grantPermission("SuperAdmin", PERMISSIONS.ALL, "global");
-    for (const login of globalSuperAdmins) {
-      adminGroups.addMember("SuperAdmin", login, "global");
-    }
-  }
   for (const serverConfig of config.servers) {
     const list = serverConfig.superAdmins ?? [];
     if (list.length > 0) {
       serverSuperAdmins.set(serverConfig.id, new Set(list));
-      adminGroups.createGroup("SuperAdmin", serverConfig.id);
-      adminGroups.grantPermission("SuperAdmin", PERMISSIONS.ALL, serverConfig.id);
-      for (const login of list) {
-        adminGroups.addMember("SuperAdmin", login, serverConfig.id);
-      }
     }
   }
   const manialink = createManiaLinkEngine();
@@ -305,6 +293,7 @@ export function createInvasionOrchestrator(
           host: config.statusHttp.host,
           port: config.statusHttp.port,
           assetsDir,
+          shutdownToken: config.statusHttp.shutdownToken,
           getSnapshot: getStatusSnapshot,
           onShutdown: options.onShutdownRequested,
           onError: (error) => {

@@ -209,7 +209,7 @@ export const menuPlugin = definePlugin({
 
     sdk.manialink.registerAction("inv:menu:admin", async (actionCtx) => {
       const server = sdk.servers.get(actionCtx.serverId);
-      if (!server) return;
+      if (!server || !isExplicitAdmin(actionCtx.serverId, actionCtx.login)) return;
       await openAdminPanel(server, actionCtx.login);
     });
 
@@ -324,6 +324,11 @@ export const menuPlugin = definePlugin({
       async execute(cmd) {
         const server = sdk.servers.get(cmd.serverId);
         if (!server) return;
+        if (!isExplicitAdmin(cmd.serverId, cmd.login)) {
+          const t = sdk.getTheme(cmd.serverId);
+          await cmd.reply(`${t.chat.error}Permission denied.`);
+          return;
+        }
         await openAdminPanel(server, cmd.login);
       },
     });

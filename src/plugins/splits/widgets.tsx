@@ -110,7 +110,7 @@ function toMsIntArray(values: readonly number[]): string {
 }
 
 function escapeMsString(value: string): string {
-  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\r", " ").replaceAll("\n", " ");
 }
 
 function buildSplitsScript(view: SplitsWidgetView): string {

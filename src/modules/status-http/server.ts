@@ -1,11 +1,13 @@
-import { existsSync, readFileSync } from "node:fs";
-import { extname, normalize, resolve } from "node:path";
+import { timingSafeEqual } from "node:crypto";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { extname, normalize, resolve, sep } from "node:path";
 import type { StatusHttpServer, StatusSnapshot } from "../../contracts/index.ts";
 
 export interface StartStatusHttpOptions {
   readonly host?: string;
   readonly port?: number;
   readonly assetsDir?: string;
+  readonly shutdownToken?: string;
   readonly getSnapshot: () => StatusSnapshot;
   readonly onShutdown?: () => Promise<void> | void;
   readonly onError?: (error: unknown) => void;
@@ -19,15 +21,33 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".webp": "image/webp",
 };
 
+function isLoopbackAddress(address: string | undefined): boolean {
+  if (!address) {
+    return false;
+  }
+  return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+}
+
+function tokensMatch(expected: string, actual: string): boolean {
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(actual, "utf8");
+  if (a.length !== b.length) {
+    return false;
+  }
+  return timingSafeEqual(a, b);
+}
+
 export function startStatusHttpServer(options: StartStatusHttpOptions): StatusHttpServer {
   const host = options.host ?? "127.0.0.1";
   const requestedPort = options.port ?? 8080;
   const assetsRoot = options.assetsDir ? resolve(options.assetsDir) : null;
+  const realAssetsRoot = assetsRoot && existsSync(assetsRoot) ? realpathSync(assetsRoot) : assetsRoot;
+  const assetsPrefix = realAssetsRoot ? (realAssetsRoot.endsWith(sep) ? realAssetsRoot : `${realAssetsRoot}${sep}`) : null;
 
   const server = Bun.serve({
     hostname: host,
     port: requestedPort,
-    fetch(req) {
+    fetch(req, srv) {
       const url = new URL(req.url);
       if (url.pathname === "/health") {
         const snap = options.getSnapshot();
@@ -43,6 +63,16 @@ export function startStatusHttpServer(options: StartStatusHttpOptions): StatusHt
         return Response.json(options.getSnapshot());
       }
       if (url.pathname === "/shutdown" && req.method === "POST" && options.onShutdown) {
+        const remoteIp = srv.requestIP(req)?.address;
+        const authHeader = req.headers.get("authorization") ?? "";
+        const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+        const tokenAuthorized = Boolean(
+          options.shutdownToken && bearerToken.length > 0 && tokensMatch(options.shutdownToken, bearerToken)
+        );
+        const loopbackAuthorized = !options.shutdownToken && isLoopbackAddress(remoteIp);
+        if (!tokenAuthorized && !loopbackAuthorized) {
+          return new Response("Forbidden", { status: 403 });
+        }
         setTimeout(() => {
           void Promise.resolve(options.onShutdown?.()).catch((error) => {
             options.onError?.(error);
@@ -50,12 +80,24 @@ export function startStatusHttpServer(options: StartStatusHttpOptions): StatusHt
         }, 20);
         return Response.json({ ok: true, stopping: true });
       }
-      if (assetsRoot && url.pathname.startsWith("/assets/")) {
-        const rel = normalize(url.pathname.slice("/assets/".length)).replace(/^(\.\.[/\\])+/, "");
-        const full = resolve(assetsRoot, rel);
-        if (full.startsWith(assetsRoot) && existsSync(full)) {
-          const contentType = MIME_BY_EXT[extname(full).toLowerCase()] ?? "application/octet-stream";
-          const bytes = readFileSync(full);
+      if (realAssetsRoot && assetsPrefix && url.pathname.startsWith("/assets/")) {
+        const rawRel = url.pathname.slice("/assets/".length);
+        if (rawRel.includes("..") || rawRel.includes("\0")) {
+          return new Response("Forbidden", { status: 403 });
+        }
+        const rel = normalize(rawRel);
+        const candidate = resolve(realAssetsRoot, rel);
+        if (candidate.startsWith(assetsPrefix) && existsSync(candidate)) {
+          const ext = extname(candidate).toLowerCase();
+          const contentType = MIME_BY_EXT[ext];
+          if (!contentType) {
+            return new Response("Forbidden", { status: 403 });
+          }
+          const resolvedReal = realpathSync(candidate);
+          if (!resolvedReal.startsWith(assetsPrefix) || !statSync(resolvedReal).isFile()) {
+            return new Response("Forbidden", { status: 403 });
+          }
+          const bytes = readFileSync(resolvedReal);
           return new Response(bytes, {
             status: 200,
             headers: {

@@ -23,6 +23,7 @@ export interface StatusHttpConfig {
   readonly host?: string;
   readonly port?: number;
   readonly publicUrl?: string;
+  readonly shutdownToken?: string;
 }
 
 export interface BackupConfig {

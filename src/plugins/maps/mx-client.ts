@@ -20,6 +20,8 @@ const DEFAULT_BASE_URLS: Record<MxSite, string> = {
 };
 
 const MAP_FIELDS = "MapId,MapUid,Name,GbxMapName,Uploader.Name,Environment,MoodFull,TitlePack,AwardCount,Length";
+const MAX_MX_DOWNLOAD_BYTES = 16 * 1024 * 1024;
+const MAX_MX_CACHE_ENTRIES = 500;
 
 function parseMapSummary(raw: unknown): MxMapSummary | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -76,6 +78,12 @@ export function createManiaExchangeClient(options: ManiaExchangeClientOptions): 
   };
 
   const setCached = <T>(key: string, value: T): void => {
+    if (cache.size >= MAX_MX_CACHE_ENTRIES) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) {
+        cache.delete(oldest);
+      }
+    }
     cache.set(key, { value, expiresAt: Date.now() + cacheTtlMs });
   };
 
@@ -211,7 +219,14 @@ export function createManiaExchangeClient(options: ManiaExchangeClientOptions): 
           return { ok: false, reason: `ManiaExchange download failed (HTTP ${res.status})` };
         }
 
+        const contentLength = Number.parseInt(res.headers.get("content-length") ?? "", 10);
+        if (Number.isFinite(contentLength) && contentLength > MAX_MX_DOWNLOAD_BYTES) {
+          return { ok: false, reason: "Map file exceeds 16 MB safety limit" };
+        }
         const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.length > MAX_MX_DOWNLOAD_BYTES) {
+          return { ok: false, reason: "Map file exceeds 16 MB safety limit" };
+        }
         if (bytes.length < 16 || Buffer.from(bytes.subarray(0, 3)).toString("ascii") !== "GBX") {
           return { ok: false, reason: "Downloaded file is not a valid GBX map" };
         }

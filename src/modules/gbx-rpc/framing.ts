@@ -1,5 +1,7 @@
 export const GBX_PROTOCOL = "GBXRemote 2";
 export const REQUEST_HANDLE_BIT = 0x80000000;
+const MAX_HANDSHAKE_BYTES = 1024;
+const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
 export interface GbxFrame {
   readonly handle: number;
@@ -45,6 +47,9 @@ export class GbxFrameDecoder {
         return { frames };
       }
       const headerLen = this.buffer.readUInt32LE(0);
+      if (headerLen > MAX_HANDSHAKE_BYTES) {
+        throw new Error(`GBX handshake too large: ${headerLen} bytes`);
+      }
       if (this.buffer.length < 4 + headerLen) {
         return { frames };
       }
@@ -55,6 +60,9 @@ export class GbxFrameDecoder {
 
     while (this.buffer.length >= 8) {
       const bodyLen = this.buffer.readUInt32LE(0);
+      if (bodyLen > MAX_FRAME_BYTES) {
+        throw new Error(`GBX frame too large: ${bodyLen} bytes`);
+      }
       if (this.buffer.length < 8 + bodyLen) {
         break;
       }

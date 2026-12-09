@@ -106,6 +106,9 @@ export const adminPlugin = definePlugin({
       const server = sdk.servers.get(actionCtx.serverId);
       if (!server) return;
       const widgetId = actionCtx.action.slice("inv:hud:save:".length);
+      if (!sdk.hud.store.listDefaults().some((d) => d.widgetId === widgetId)) {
+        return;
+      }
       const posX = Number.parseFloat(actionCtx.entries.pos_x ?? "");
       const posY = Number.parseFloat(actionCtx.entries.pos_y ?? "");
       if (!Number.isFinite(posX) || !Number.isFinite(posY)) {
@@ -172,6 +175,14 @@ export const adminPlugin = definePlugin({
           const y = Number.parseFloat(cmd.args[3] ?? "");
           if (!widgetId || !Number.isFinite(x) || !Number.isFinite(y)) {
             await cmd.reply(`Usage: ${t.chat.accent}/hud pos <widgetId> <x> <y>`);
+            return;
+          }
+          if (!sdk.hud.store.listDefaults().some((d) => d.widgetId === widgetId)) {
+            const valid = sdk.hud.store
+              .listDefaults()
+              .map((d) => d.widgetId)
+              .join(", ");
+            await cmd.reply(`${t.chat.warning}Unknown widget "${widgetId}". Available: ${t.chat.accent}${valid}`);
             return;
           }
           const saved = sdk.hud.store.savePosition({

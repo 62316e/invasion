@@ -44,7 +44,8 @@ export function renderNode(node: ManiaLinkNode): string {
     if (code.trim().length === 0) {
       return "";
     }
-    return `<script><![CDATA[${code}]]></script>`;
+    const safeCode = code.replaceAll("]]>", "]]]]><![CDATA[>");
+    return `<script><![CDATA[${safeCode}]]></script>`;
   }
 
   if (node.children.length === 0) {

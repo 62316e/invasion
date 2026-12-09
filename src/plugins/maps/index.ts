@@ -279,7 +279,7 @@ export const mapsPlugin = definePlugin({
       const server = sdk.servers.get(actionCtx.serverId);
       if (!server) return;
       const uid = actionCtx.action.slice("inv:jb:".length);
-      const map = maps.getByUid(uid);
+      const map = maps.getServerPool(actionCtx.serverId).find((m) => m.uid === uid);
       if (!map) return;
       const queued = maps.enqueueJukebox(actionCtx.serverId, {
         mapUid: map.uid,

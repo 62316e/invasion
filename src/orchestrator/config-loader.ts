@@ -86,7 +86,11 @@ function parseStatusHttpConfig(raw: unknown): StatusHttpConfig | undefined {
     typeof obj.publicUrl === "string" && obj.publicUrl.trim().length > 0
       ? obj.publicUrl.trim().replace(/\/+$/, "")
       : undefined;
-  return { enabled, host, port, publicUrl };
+  const shutdownToken =
+    typeof obj.shutdownToken === "string" && obj.shutdownToken.trim().length > 0
+      ? obj.shutdownToken.trim()
+      : undefined;
+  return { enabled, host, port, publicUrl, shutdownToken };
 }
 
 function parseBackupConfig(raw: unknown): BackupConfig | undefined {

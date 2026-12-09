@@ -224,7 +224,7 @@ describe("donations module and server info / podium widgets", () => {
 
       tmServer.emitCallback("ManiaPlanet.PlayerChat", [1, "alice", "/admin group create Owners", true]);
       await waitFor(() => orchestrator.adminGroups.listGroups().some((g) => g.name === "Owners"));
-      expect(orchestrator.adminGroups.hasPermission("srv_podium", "alice", "*")).toBe(true);
+      expect(orchestrator.sdk.hasPermission("srv_podium", "alice", "*")).toBe(true);
 
       tmServer.emitCallback("ManiaPlanet.PlayerChat", [1, "alice", "/admin mute bob", true]);
       await waitFor(() => tmServer.calls.some((c) => c.method === "Ignore" && c.params[0] === "bob"));

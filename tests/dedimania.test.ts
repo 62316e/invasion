@@ -254,4 +254,86 @@ describe("dedimania module", () => {
       mapUids: ["uid_alpha_1234567890"],
     });
   });
+
+  test("serializes concurrent Dedimania requests strictly 1-at-a-time in FIFO order", async () => {
+    const dediServer = new MockDedimaniaServer();
+    dediServer.seedRecords("map_restart_1", [
+      { Login: "pro1", NickName: "Pro1", Best: 30000, Rank: 1, MaxRank: 30, Checks: "10000,20000,30000" },
+    ]);
+    const url = dediServer.start();
+
+    try {
+      const client = createDedimaniaClient({
+        config: { enabled: true, login: "tm_fifo", code: "secret", url },
+        codec: xmlRpcCodec,
+        logger: silentLogger,
+        maxRetries: 0,
+        minRequestSpacingMs: 35,
+      });
+
+      const [s1, s2] = await Promise.all([
+        client.openSession({ serverVersion: "3.3.0", serverBuild: "2020-01-01", packmask: "Valley", path: "World" }),
+        client.openSession({ serverVersion: "3.3.0", serverBuild: "2020-01-01", packmask: "Valley", path: "World" }),
+      ]);
+      expect(s1?.sessionId).toBe("dedi_session_001");
+      expect(s2?.sessionId).toBe("dedi_session_001");
+      expect(dediServer.calls.filter((c) => c.method === "dedimania.OpenSession")).toHaveLength(1);
+
+      const mapPayload = {
+        uid: "map_restart_1",
+        name: "Restart Track",
+        environment: "Valley",
+        author: "author",
+        nbCheckpoints: 3,
+        nbLaps: 1,
+        authorTime: 32000,
+      };
+      const srvPayload = {
+        srvName: "Test",
+        comment: "",
+        isPrivate: false,
+        numPlayers: 1,
+        maxPlayers: 32,
+        numSpecs: 0,
+        maxSpecs: 32,
+      };
+
+      await client.fetchMapRecords({
+        map: mapPayload,
+        gameMode: "TA",
+        server: srvPayload,
+        players: [{ login: "alice", isSpec: false }],
+      });
+
+      const startMs = Date.now();
+      const [submitRes, refetchRes] = await Promise.all([
+        client.submitTimes({
+          map: mapPayload,
+          gameMode: "TA",
+          times: [{ login: "alice", best: 29100, checkpoints: [9000, 19000, 29100] }],
+          vReplay: new Uint8Array([71, 66, 88, 1]),
+        }),
+        client.fetchMapRecords({
+          map: mapPayload,
+          gameMode: "TA",
+          server: srvPayload,
+          players: [{ login: "alice", isSpec: false }],
+        }),
+      ]);
+      const elapsedMs = Date.now() - startMs;
+
+      expect(submitRes.submitted).toBe(true);
+      expect(refetchRes[0]?.login).toBe("alice");
+      expect(refetchRes[0]?.best).toBe(29100);
+      expect(elapsedMs).toBeGreaterThanOrEqual(30);
+
+      const tailMethods = dediServer.calls
+        .map((c) => c.method)
+        .filter((m) => m !== "dedimania.WarningsAndTTR2")
+        .slice(-2);
+      expect(tailMethods).toEqual(["dedimania.SetChallengeTimes", "dedimania.GetChallengeRecords"]);
+    } finally {
+      dediServer.stop();
+    }
+  });
 });

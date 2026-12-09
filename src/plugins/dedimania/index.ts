@@ -392,21 +392,27 @@ export const dedimaniaPlugin = definePlugin({
       }
     });
 
-    sdk.events.on("playerConnect", async ({ server, login, nickname, nation, isSpectator }) => {
+    sdk.events.on("playerConnect", ({ server, login, nickname, nation, isSpectator }) => {
       const st = stateByServer.get(server.id);
       if (!st || !st.client.isOpen) return;
-      await st.client.playerConnect({
-        login,
-        nickName: nickname,
-        path: nation || "World",
-        isSpec: isSpectator,
-      });
+      void st.client
+        .playerConnect({
+          login,
+          nickName: nickname,
+          path: nation || "World",
+          isSpec: isSpectator,
+        })
+        .catch((error) => {
+          sdk.logger.debug("Dedimania playerConnect failed", { serverId: server.id, login, error: String(error) });
+        });
     });
 
-    sdk.events.on("playerDisconnect", async ({ server, login }) => {
+    sdk.events.on("playerDisconnect", ({ server, login }) => {
       const st = stateByServer.get(server.id);
       if (!st || !st.client.isOpen) return;
-      await st.client.playerDisconnect(login);
+      void st.client.playerDisconnect(login).catch((error) => {
+        sdk.logger.debug("Dedimania playerDisconnect failed", { serverId: server.id, login, error: String(error) });
+      });
     });
 
     sdk.events.on("serverStop", ({ server }) => {

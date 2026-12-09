@@ -69,6 +69,7 @@ export interface DedimaniaClientDeps {
   readonly requestTimeoutMs?: number;
   readonly maxRetries?: number;
   readonly circuitCooldownMs?: number;
+  readonly minRequestSpacingMs?: number;
 }
 
 interface PendingRow extends Record<string, unknown> {
@@ -143,6 +144,8 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
   const requestTimeoutMs = deps.requestTimeoutMs ?? 15000;
   const maxRetries = deps.maxRetries ?? 2;
   const circuitCooldownMs = deps.circuitCooldownMs ?? 60000;
+  const isLocalEndpoint = endpoint.includes("127.0.0.1") || endpoint.includes("localhost");
+  const minRequestSpacingMs = deps.minRequestSpacingMs ?? (isLocalEndpoint ? 0 : 1000);
 
   if (db) {
     db.runMigrations("dedimania", DEDIMANIA_MIGRATIONS);
@@ -156,9 +159,33 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
   let consecutiveFailures = 0;
   let circuitOpenUntil = 0;
   let nextOpenAttemptAt = 0;
+  let requestQueue: Promise<void> = Promise.resolve();
+  let lastRequestFinishedAt = 0;
 
   const playerMaxRanks = new Map<string, number>();
   const bannedLogins = new Set<string>();
+
+  const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = async (): Promise<T> => {
+      if (minRequestSpacingMs > 0 && lastRequestFinishedAt > 0) {
+        const elapsed = Date.now() - lastRequestFinishedAt;
+        if (elapsed < minRequestSpacingMs) {
+          await Bun.sleep(minRequestSpacingMs - elapsed);
+        }
+      }
+      try {
+        return await task();
+      } finally {
+        lastRequestFinishedAt = Date.now();
+      }
+    };
+    const next = requestQueue.then(run, run);
+    requestQueue = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  };
 
   const isCircuitOpen = (): boolean => Date.now() < circuitOpenUntil;
 
@@ -183,7 +210,7 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
     }
   };
 
-  const executeMulticall = async (method: string, params: readonly XmlRpcValue[]): Promise<XmlRpcValue | null> => {
+  const executeMulticallDirect = async (method: string, params: readonly XmlRpcValue[]): Promise<XmlRpcValue | null> => {
     if (!config.enabled) {
       return null;
     }
@@ -275,6 +302,10 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
     return null;
   };
 
+  const executeMulticall = (method: string, params: readonly XmlRpcValue[]): Promise<XmlRpcValue | null> => {
+    return enqueue(() => executeMulticallDirect(method, params));
+  };
+
   const submitTimesInternal = async (
     input: {
       readonly map: DedimaniaMapPayload;
@@ -286,83 +317,85 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
     },
     allowAnyMapUid: boolean
   ): Promise<DedimaniaSubmitResult> => {
-    if (!sessionId) {
-      return { submitted: false, reason: "Session not open", records: cachedRecords };
-    }
-    if (input.map.nbCheckpoints <= 1) {
-      return { submitted: false, reason: "Maps with 1 checkpoint are not accepted by Dedimania", records: cachedRecords };
-    }
-    if (input.map.authorTime > 0 && input.map.authorTime < 6200 && input.map.author.toLowerCase() !== "nadeo") {
-      return { submitted: false, reason: "Author time below 6200ms", records: cachedRecords };
-    }
-    if (!allowAnyMapUid && currentMapUid !== null && currentMapUid !== input.map.uid) {
-      return { submitted: false, reason: "Map UId mismatch", records: cachedRecords };
-    }
-    if (input.vReplay.length === 0) {
-      return { submitted: false, reason: "Validation replay empty", records: cachedRecords };
-    }
-
-    const validTimes = input.times
-      .filter(
-        (t) =>
-          !bannedLogins.has(t.login) &&
-          t.login !== "----------" &&
-          t.best > 5000 &&
-          t.checkpoints.length > 0 &&
-          t.checkpoints[t.checkpoints.length - 1] === t.best
-      )
-      .sort((a, b) => a.best - b.best);
-
-    if (validTimes.length === 0) {
-      return { submitted: false, reason: "No valid online times to submit", records: cachedRecords };
-    }
-
-    const topTime = validTimes[0];
-    const currentBest = cachedRecords[0]?.best ?? null;
-    const needsGhost = currentBest === null || (topTime !== undefined && topTime.best < currentBest);
-
-    const replays: XmlRpcStruct = {
-      VReplay: input.vReplay,
-      VReplayChecks: input.vReplayChecks ?? "",
-      Top1GReplay: needsGhost && input.top1GReplay ? input.top1GReplay : "",
-    };
-
-    const mapStruct: XmlRpcStruct = {
-      UId: input.map.uid,
-      Name: input.map.name,
-      Environment: input.map.environment,
-      Author: input.map.author,
-      NbCheckpoints: input.map.nbCheckpoints,
-      NbLaps: input.map.nbLaps,
-    };
-
-    const timesPayload: XmlRpcStruct[] = validTimes.map((t) => ({
-      Login: t.login,
-      Best: Math.floor(t.best),
-      Checks: t.checkpoints.join(","),
-    }));
-
-    const raw = await executeMulticall("dedimania.SetChallengeTimes", [
-      sessionId,
-      mapStruct,
-      input.gameMode,
-      timesPayload,
-      replays,
-    ]);
-
-    if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
-      const struct = raw as XmlRpcStruct;
-      if (Array.isArray(struct.Records) && (!allowAnyMapUid || currentMapUid === input.map.uid)) {
-        cachedRecords = parseRecords(struct.Records);
+    return await enqueue(async () => {
+      if (!sessionId) {
+        return { submitted: false, reason: "Session not open", records: cachedRecords };
       }
-      logger.info("Dedimania SetChallengeTimes confirmed", {
-        mapUid: input.map.uid,
-        submittedCount: validTimes.length,
-      });
-      return { submitted: true, records: cachedRecords };
-    }
+      if (input.map.nbCheckpoints <= 1) {
+        return { submitted: false, reason: "Maps with 1 checkpoint are not accepted by Dedimania", records: cachedRecords };
+      }
+      if (input.map.authorTime > 0 && input.map.authorTime < 6200 && input.map.author.toLowerCase() !== "nadeo") {
+        return { submitted: false, reason: "Author time below 6200ms", records: cachedRecords };
+      }
+      if (!allowAnyMapUid && currentMapUid !== null && currentMapUid !== input.map.uid) {
+        return { submitted: false, reason: "Map UId mismatch", records: cachedRecords };
+      }
+      if (input.vReplay.length === 0) {
+        return { submitted: false, reason: "Validation replay empty", records: cachedRecords };
+      }
 
-    return { submitted: false, reason: "Dedimania rejected or failed request", records: cachedRecords };
+      const validTimes = input.times
+        .filter(
+          (t) =>
+            !bannedLogins.has(t.login) &&
+            t.login !== "----------" &&
+            t.best > 5000 &&
+            t.checkpoints.length > 0 &&
+            t.checkpoints[t.checkpoints.length - 1] === t.best
+        )
+        .sort((a, b) => a.best - b.best);
+
+      if (validTimes.length === 0) {
+        return { submitted: false, reason: "No valid online times to submit", records: cachedRecords };
+      }
+
+      const topTime = validTimes[0];
+      const currentBest = cachedRecords[0]?.best ?? null;
+      const needsGhost = currentBest === null || (topTime !== undefined && topTime.best < currentBest);
+
+      const replays: XmlRpcStruct = {
+        VReplay: input.vReplay,
+        VReplayChecks: input.vReplayChecks ?? "",
+        Top1GReplay: needsGhost && input.top1GReplay ? input.top1GReplay : "",
+      };
+
+      const mapStruct: XmlRpcStruct = {
+        UId: input.map.uid,
+        Name: input.map.name,
+        Environment: input.map.environment,
+        Author: input.map.author,
+        NbCheckpoints: input.map.nbCheckpoints,
+        NbLaps: input.map.nbLaps,
+      };
+
+      const timesPayload: XmlRpcStruct[] = validTimes.map((t) => ({
+        Login: t.login,
+        Best: Math.floor(t.best),
+        Checks: t.checkpoints.join(","),
+      }));
+
+      const raw = await executeMulticallDirect("dedimania.SetChallengeTimes", [
+        sessionId,
+        mapStruct,
+        input.gameMode,
+        timesPayload,
+        replays,
+      ]);
+
+      if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+        const struct = raw as XmlRpcStruct;
+        if (Array.isArray(struct.Records) && (!allowAnyMapUid || currentMapUid === input.map.uid)) {
+          cachedRecords = parseRecords(struct.Records);
+        }
+        logger.info("Dedimania SetChallengeTimes confirmed", {
+          mapUid: input.map.uid,
+          submittedCount: validTimes.length,
+        });
+        return { submitted: true, records: cachedRecords };
+      }
+
+      return { submitted: false, reason: "Dedimania rejected or failed request", records: cachedRecords };
+    });
   };
 
   return {
@@ -387,82 +420,87 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
     },
 
     async openSession(input): Promise<DedimaniaSessionInfo | null> {
-      const normalizedLogin = config.login.toLowerCase();
-      if (db) {
-        const cached = db.queryOne<{ session_id: string; max_rank: number; updated_at: number }>(
-          `SELECT session_id, max_rank, updated_at FROM dedimania_sessions WHERE server_id = ? AND login = ? AND endpoint = ?`,
-          [serverId, normalizedLogin, endpoint]
-        );
-        const nowSec = Math.floor(Date.now() / 1000);
-        if (cached && cached.session_id && nowSec - cached.updated_at < 1800) {
-          const check = await executeMulticall("dedimania.CheckSession", [cached.session_id]);
-          if (check === true) {
-            sessionId = cached.session_id;
-            serverMaxRank = cached.max_rank > 0 ? cached.max_rank : 15;
-            nextOpenAttemptAt = 0;
-            db.execute(
-              `UPDATE dedimania_sessions SET updated_at = ? WHERE server_id = ? AND login = ? AND endpoint = ?`,
-              [nowSec, serverId, normalizedLogin, endpoint]
-            );
-            logger.info("Dedimania session resumed from cache", { maxRank: serverMaxRank });
-            return { sessionId: cached.session_id, maxRank: serverMaxRank };
+      return await enqueue(async () => {
+        if (sessionId) {
+          return { sessionId, maxRank: serverMaxRank };
+        }
+        const normalizedLogin = config.login.toLowerCase();
+        if (db) {
+          const cached = db.queryOne<{ session_id: string; max_rank: number; updated_at: number }>(
+            `SELECT session_id, max_rank, updated_at FROM dedimania_sessions WHERE server_id = ? AND login = ? AND endpoint = ?`,
+            [serverId, normalizedLogin, endpoint]
+          );
+          const nowSec = Math.floor(Date.now() / 1000);
+          if (cached && cached.session_id && nowSec - cached.updated_at < 1800) {
+            const check = await executeMulticallDirect("dedimania.CheckSession", [cached.session_id]);
+            if (check === true) {
+              sessionId = cached.session_id;
+              serverMaxRank = cached.max_rank > 0 ? cached.max_rank : 15;
+              nextOpenAttemptAt = 0;
+              db.execute(
+                `UPDATE dedimania_sessions SET updated_at = ? WHERE server_id = ? AND login = ? AND endpoint = ?`,
+                [nowSec, serverId, normalizedLogin, endpoint]
+              );
+              logger.info("Dedimania session resumed from cache", { maxRank: serverMaxRank });
+              return { sessionId: cached.session_id, maxRank: serverMaxRank };
+            }
+            logger.info("Cached Dedimania session expired or invalid, will open new session");
           }
-          logger.info("Cached Dedimania session expired or invalid, will open new session");
         }
-      }
 
-      if (Date.now() < nextOpenAttemptAt) {
-        return null;
-      }
-
-      const payload: XmlRpcStruct = {
-        Game: input.game ?? "TM2",
-        Login: normalizedLogin,
-        Code: config.code,
-        Tool: toolName,
-        Version: toolVersion,
-        Packmask: input.packmask,
-        ServerVersion: input.serverVersion,
-        ServerBuild: input.serverBuild,
-        Path: input.path,
-      };
-
-      const raw = await executeMulticall("dedimania.OpenSession", [payload]);
-      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-        return null;
-      }
-      const struct = raw as XmlRpcStruct;
-      const sid = asString(struct.SessionId);
-      const errMsg = asString(struct.Error);
-      if (!sid) {
-        const rateLimited = errMsg.includes("too many opensession");
-        if (rateLimited) {
-          nextOpenAttemptAt = Date.now() + 240000;
+        if (Date.now() < nextOpenAttemptAt) {
+          return null;
         }
-        const cleanErr = rateLimited
-          ? "Rate-limited by Dedimania (too many opensession — auto-retrying shortly)"
-          : errMsg || "Empty SessionId";
-        lastError = cleanErr;
-        logger.warn("Dedimania OpenSession rejected", { error: errMsg || "Empty SessionId" });
-        return null;
-      }
-      sessionId = sid;
-      lastError = null;
-      nextOpenAttemptAt = 0;
-      serverMaxRank = asNumber(struct.MaxRank, 15);
-      if (db) {
-        db.execute(
-          `INSERT INTO dedimania_sessions (server_id, login, endpoint, session_id, max_rank, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT (server_id, login, endpoint) DO UPDATE SET
-             session_id = excluded.session_id,
-             max_rank = excluded.max_rank,
-             updated_at = excluded.updated_at`,
-          [serverId, normalizedLogin, endpoint, sid, serverMaxRank, Math.floor(Date.now() / 1000)]
-        );
-      }
-      logger.info("Dedimania session opened", { maxRank: serverMaxRank });
-      return { sessionId: sid, maxRank: serverMaxRank };
+
+        const payload: XmlRpcStruct = {
+          Game: input.game ?? "TM2",
+          Login: normalizedLogin,
+          Code: config.code,
+          Tool: toolName,
+          Version: toolVersion,
+          Packmask: input.packmask,
+          ServerVersion: input.serverVersion,
+          ServerBuild: input.serverBuild,
+          Path: input.path,
+        };
+
+        const raw = await executeMulticallDirect("dedimania.OpenSession", [payload]);
+        if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+          return null;
+        }
+        const struct = raw as XmlRpcStruct;
+        const sid = asString(struct.SessionId);
+        const errMsg = asString(struct.Error);
+        if (!sid) {
+          const rateLimited = errMsg.includes("too many opensession");
+          if (rateLimited) {
+            nextOpenAttemptAt = Date.now() + 240000;
+          }
+          const cleanErr = rateLimited
+            ? "Rate-limited by Dedimania (too many opensession — auto-retrying shortly)"
+            : errMsg || "Empty SessionId";
+          lastError = cleanErr;
+          logger.warn("Dedimania OpenSession rejected", { error: errMsg || "Empty SessionId" });
+          return null;
+        }
+        sessionId = sid;
+        lastError = null;
+        nextOpenAttemptAt = 0;
+        serverMaxRank = asNumber(struct.MaxRank, 15);
+        if (db) {
+          db.execute(
+            `INSERT INTO dedimania_sessions (server_id, login, endpoint, session_id, max_rank, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT (server_id, login, endpoint) DO UPDATE SET
+               session_id = excluded.session_id,
+               max_rank = excluded.max_rank,
+               updated_at = excluded.updated_at`,
+            [serverId, normalizedLogin, endpoint, sid, serverMaxRank, Math.floor(Date.now() / 1000)]
+          );
+        }
+        logger.info("Dedimania session opened", { maxRank: serverMaxRank });
+        return { sessionId: sid, maxRank: serverMaxRank };
+      });
     },
 
     async checkSession(): Promise<boolean> {
@@ -483,80 +521,82 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
     },
 
     async fetchMapRecords(input): Promise<readonly DedimaniaRecord[]> {
-      cachedRecords = [];
-      currentMapUid = input.map.uid;
-
-      if (!sessionId) {
-        return [];
-      }
-      if (input.map.nbCheckpoints <= 1) {
-        return [];
-      }
-      if (input.map.authorTime > 0 && input.map.authorTime < 6200 && input.map.author.toLowerCase() !== "nadeo") {
-        return [];
-      }
-      const mapStruct: XmlRpcStruct = {
-        UId: input.map.uid,
-        Name: input.map.name,
-        Environment: input.map.environment,
-        Author: input.map.author,
-        NbCheckpoints: input.map.nbCheckpoints,
-        NbLaps: input.map.nbLaps,
-      };
-      const srvStruct: XmlRpcStruct = {
-        SrvName: input.server.srvName,
-        Comment: input.server.comment,
-        Private: input.server.isPrivate,
-        NumPlayers: input.server.numPlayers,
-        MaxPlayers: input.server.maxPlayers,
-        NumSpecs: input.server.numSpecs,
-        MaxSpecs: input.server.maxSpecs,
-      };
-      const playersList: XmlRpcStruct[] = input.players.map((p) => ({
-        Login: p.login,
-        IsSpec: p.isSpec,
-        Vote: -1,
-      }));
-
-      const raw = await executeMulticall("dedimania.GetChallengeRecords", [
-        sessionId,
-        mapStruct,
-        input.gameMode,
-        srvStruct,
-        playersList,
-      ]);
-
-      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-        return [];
-      }
-      const struct = raw as XmlRpcStruct;
-      const returnedUid = asString(struct.UId);
-      if (returnedUid && returnedUid !== input.map.uid) {
+      return await enqueue(async () => {
         cachedRecords = [];
-        return [];
-      }
-      currentMapUid = returnedUid || input.map.uid;
-      if (typeof struct.ServerMaxRank === "number" && struct.ServerMaxRank > 0) {
-        serverMaxRank = struct.ServerMaxRank;
-      }
+        currentMapUid = input.map.uid;
 
-      if (Array.isArray(struct.Players)) {
-        for (const item of struct.Players) {
-          if (typeof item === "object" && item !== null && !Array.isArray(item)) {
-            const ps = item as XmlRpcStruct;
-            const login = asString(ps.Login);
-            if (login) {
-              playerMaxRanks.set(login, asNumber(ps.MaxRank, serverMaxRank));
-              if (Boolean(ps.Banned)) {
-                bannedLogins.add(login);
+        if (!sessionId) {
+          return [];
+        }
+        if (input.map.nbCheckpoints <= 1) {
+          return [];
+        }
+        if (input.map.authorTime > 0 && input.map.authorTime < 6200 && input.map.author.toLowerCase() !== "nadeo") {
+          return [];
+        }
+        const mapStruct: XmlRpcStruct = {
+          UId: input.map.uid,
+          Name: input.map.name,
+          Environment: input.map.environment,
+          Author: input.map.author,
+          NbCheckpoints: input.map.nbCheckpoints,
+          NbLaps: input.map.nbLaps,
+        };
+        const srvStruct: XmlRpcStruct = {
+          SrvName: input.server.srvName,
+          Comment: input.server.comment,
+          Private: input.server.isPrivate,
+          NumPlayers: input.server.numPlayers,
+          MaxPlayers: input.server.maxPlayers,
+          NumSpecs: input.server.numSpecs,
+          MaxSpecs: input.server.maxSpecs,
+        };
+        const playersList: XmlRpcStruct[] = input.players.map((p) => ({
+          Login: p.login,
+          IsSpec: p.isSpec,
+          Vote: -1,
+        }));
+
+        const raw = await executeMulticallDirect("dedimania.GetChallengeRecords", [
+          sessionId,
+          mapStruct,
+          input.gameMode,
+          srvStruct,
+          playersList,
+        ]);
+
+        if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+          return [];
+        }
+        const struct = raw as XmlRpcStruct;
+        const returnedUid = asString(struct.UId);
+        if (returnedUid && returnedUid !== input.map.uid) {
+          cachedRecords = [];
+          return [];
+        }
+        currentMapUid = returnedUid || input.map.uid;
+        if (typeof struct.ServerMaxRank === "number" && struct.ServerMaxRank > 0) {
+          serverMaxRank = struct.ServerMaxRank;
+        }
+
+        if (Array.isArray(struct.Players)) {
+          for (const item of struct.Players) {
+            if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+              const ps = item as XmlRpcStruct;
+              const login = asString(ps.Login);
+              if (login) {
+                playerMaxRanks.set(login, asNumber(ps.MaxRank, serverMaxRank));
+                if (Boolean(ps.Banned)) {
+                  bannedLogins.add(login);
+                }
               }
             }
           }
         }
-      }
 
-      cachedRecords = parseRecords(struct.Records);
-      return cachedRecords;
+        cachedRecords = parseRecords(struct.Records);
+        return cachedRecords;
+      });
     },
 
     async playerConnect(input): Promise<DedimaniaPlayerInfo | null> {

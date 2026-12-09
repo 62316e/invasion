@@ -159,6 +159,7 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
   let consecutiveFailures = 0;
   let circuitOpenUntil = 0;
   let nextOpenAttemptAt = 0;
+  let lastSocketClosed = false;
   let requestQueue: Promise<void> = Promise.resolve();
   let lastRequestFinishedAt = 0;
 
@@ -210,7 +211,49 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
     }
   };
 
+  const isSocketClosedError = (reason: string): boolean => {
+    const lower = reason.toLowerCase();
+    return (
+      lower.includes("socket") ||
+      lower.includes("closed") ||
+      lower.includes("econnreset") ||
+      lower.includes("epipe") ||
+      lower.includes("eof") ||
+      lower.includes("http 413") ||
+      lower.includes("empty response")
+    );
+  };
+
+  const logMulticallWarnings = (method: string, warningsEntry: XmlRpcValue | undefined): void => {
+    const first = Array.isArray(warningsEntry) ? warningsEntry[0] : warningsEntry;
+    if (typeof first !== "object" || first === null || Array.isArray(first)) {
+      return;
+    }
+    const methods = (first as XmlRpcStruct).methods;
+    if (!Array.isArray(methods)) {
+      return;
+    }
+    for (const item of methods) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) {
+        continue;
+      }
+      const entry = item as XmlRpcStruct;
+      const err = asString(entry.errors).trim();
+      if (!err || err.includes("limited to maxrank 15 in TA for not upgraded servers")) {
+        continue;
+      }
+      logger.warn("Dedimania service warning", {
+        method: asString(entry.methodName, method),
+        error: err,
+      });
+      if (err.toLowerCase().includes("session") && (err.toLowerCase().includes("not found") || err.toLowerCase().includes("expired"))) {
+        sessionId = null;
+      }
+    }
+  };
+
   const executeMulticallDirect = async (method: string, params: readonly XmlRpcValue[]): Promise<XmlRpcValue | null> => {
+    lastSocketClosed = false;
     if (!config.enabled) {
       return null;
     }
@@ -225,8 +268,9 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
     ];
     const xml = codec.encodeMethodCall("system.multicall", [multicallPayload]);
     const compressed = deflateRawSync(Buffer.from(xml, "utf8"));
+    const allowedRetries = method === "dedimania.SetChallengeTimes" ? 0 : maxRetries;
 
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    for (let attempt = 0; attempt <= allowedRetries; attempt++) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
 
@@ -249,6 +293,9 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
         }
 
         const rawBytes = new Uint8Array(await response.arrayBuffer());
+        if (rawBytes.length === 0) {
+          throw new Error("Empty response from Dedimania");
+        }
         let decodedXml: string;
         try {
           decodedXml = inflateRawSync(rawBytes).toString("utf8");
@@ -267,6 +314,8 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
         if (parsed.kind !== "response" || !Array.isArray(parsed.value)) {
           throw new Error("Unexpected Dedimania response structure");
         }
+
+        logMulticallWarnings(method, parsed.value[1]);
 
         const firstEntry = parsed.value[0];
         if (Array.isArray(firstEntry)) {
@@ -289,7 +338,16 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
       } catch (error) {
         clearTimeout(timer);
         const reason = error instanceof Error ? error.message : String(error);
-        if (attempt < maxRetries) {
+        if (method === "dedimania.SetChallengeTimes" && isSocketClosedError(reason)) {
+          lastSocketClosed = true;
+          logger.warn("Dedimania closed socket on SetChallengeTimes (likely oversized replay); not retrying", {
+            method,
+            payloadBytes: compressed.length,
+            reason,
+          });
+          return null;
+        }
+        if (attempt < allowedRetries) {
           await Bun.sleep(200 * Math.pow(2, attempt));
           continue;
         }
@@ -316,22 +374,27 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
       readonly top1GReplay?: Uint8Array;
     },
     allowAnyMapUid: boolean
-  ): Promise<DedimaniaSubmitResult> => {
+  ): Promise<DedimaniaSubmitResult & { readonly permanentReject?: boolean }> => {
     return await enqueue(async () => {
       if (!sessionId) {
         return { submitted: false, reason: "Session not open", records: cachedRecords };
       }
       if (input.map.nbCheckpoints <= 1) {
-        return { submitted: false, reason: "Maps with 1 checkpoint are not accepted by Dedimania", records: cachedRecords };
+        return {
+          submitted: false,
+          permanentReject: true,
+          reason: "Maps with 1 checkpoint are not accepted by Dedimania",
+          records: cachedRecords,
+        };
       }
       if (input.map.authorTime > 0 && input.map.authorTime < 6200 && input.map.author.toLowerCase() !== "nadeo") {
-        return { submitted: false, reason: "Author time below 6200ms", records: cachedRecords };
+        return { submitted: false, permanentReject: true, reason: "Author time below 6200ms", records: cachedRecords };
       }
       if (!allowAnyMapUid && currentMapUid !== null && currentMapUid !== input.map.uid) {
         return { submitted: false, reason: "Map UId mismatch", records: cachedRecords };
       }
       if (input.vReplay.length === 0) {
-        return { submitted: false, reason: "Validation replay empty", records: cachedRecords };
+        return { submitted: false, permanentReject: true, reason: "Validation replay empty", records: cachedRecords };
       }
 
       const validTimes = input.times
@@ -346,17 +409,19 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
         .sort((a, b) => a.best - b.best);
 
       if (validTimes.length === 0) {
-        return { submitted: false, reason: "No valid online times to submit", records: cachedRecords };
+        return { submitted: false, permanentReject: true, reason: "No valid online times to submit", records: cachedRecords };
       }
 
       const topTime = validTimes[0];
       const currentBest = cachedRecords[0]?.best ?? null;
       const needsGhost = currentBest === null || (topTime !== undefined && topTime.best < currentBest);
+      const safeGhost =
+        needsGhost && input.top1GReplay && input.top1GReplay.length <= 262144 ? input.top1GReplay : "";
 
       const replays: XmlRpcStruct = {
         VReplay: input.vReplay,
         VReplayChecks: input.vReplayChecks ?? "",
-        Top1GReplay: needsGhost && input.top1GReplay ? input.top1GReplay : "",
+        Top1GReplay: safeGhost,
       };
 
       const mapStruct: XmlRpcStruct = {
@@ -392,6 +457,15 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
           submittedCount: validTimes.length,
         });
         return { submitted: true, records: cachedRecords };
+      }
+
+      if (lastSocketClosed) {
+        return {
+          submitted: false,
+          permanentReject: true,
+          reason: "Dedimania closed socket without response (replay rejected)",
+          records: cachedRecords,
+        };
       }
 
       return { submitted: false, reason: "Dedimania rejected or failed request", records: cachedRecords };
@@ -554,7 +628,6 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
         const playersList: XmlRpcStruct[] = input.players.map((p) => ({
           Login: p.login,
           IsSpec: p.isSpec,
-          Vote: -1,
         }));
 
         const raw = await executeMulticallDirect("dedimania.GetChallengeRecords", [
@@ -763,6 +836,12 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
         if (result.submitted) {
           db.execute("DELETE FROM dedimania_pending WHERE id = ?", [row.id]);
           flushed++;
+        } else if (result.permanentReject) {
+          logger.warn("Dropping rejected Dedimania pending batch without retrying", {
+            mapUid: row.map_uid,
+            reason: result.reason,
+          });
+          db.execute("DELETE FROM dedimania_pending WHERE id = ?", [row.id]);
         } else if (row.attempts + 1 >= 10) {
           logger.warn("Dropping stale Dedimania pending batch after 10 attempts", {
             mapUid: row.map_uid,

@@ -130,11 +130,15 @@ export const dedimaniaPlugin = definePlugin({
       };
     };
 
-    const buildPlayersPayload = (serverId: string): { login: string; isSpec: boolean }[] => {
-      return sdk.players.getOnline(serverId).map((p) => ({
-        login: p.login,
-        isSpec: p.isSpectator,
-      }));
+    const buildPlayersPayload = (server: ServerHandle): { login: string; isSpec: boolean }[] => {
+      const srvLogin = server.snapshot().serverLogin.toLowerCase();
+      return sdk.players
+        .getOnline(server.id)
+        .filter((p) => p.login.toLowerCase() !== srvLogin)
+        .map((p) => ({
+          login: p.login,
+          isSpec: p.isSpectator,
+        }));
     };
 
     const refreshForCurrentMap = async (server: ServerHandle, st: ServerDediState): Promise<void> => {
@@ -182,7 +186,7 @@ export const dedimaniaPlugin = definePlugin({
         },
         gameMode: "TA",
         server: buildServerPayload(server),
-        players: buildPlayersPayload(server.id),
+        players: buildPlayersPayload(server),
       });
       wrStore.syncMapRecords(map.uid, fetched);
       if (fetched[0]) {
@@ -270,7 +274,7 @@ export const dedimaniaPlugin = definePlugin({
               server: buildServerPayload(server),
               mapUid: snap.currentMap.uid,
               gameMode: "TA",
-              players: buildPlayersPayload(server.id),
+              players: buildPlayersPayload(server),
             })
             .catch((error) => {
               sdk.logger.error("Dedimania keepalive updateServerPlayers failed", {
@@ -395,6 +399,7 @@ export const dedimaniaPlugin = definePlugin({
     sdk.events.on("playerConnect", ({ server, login, nickname, nation, isSpectator }) => {
       const st = stateByServer.get(server.id);
       if (!st || !st.client.isOpen) return;
+      if (login.toLowerCase() === server.snapshot().serverLogin.toLowerCase()) return;
       void st.client
         .playerConnect({
           login,

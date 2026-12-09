@@ -336,4 +336,76 @@ describe("dedimania module", () => {
       dediServer.stop();
     }
   });
+
+  test("does not retry SetChallengeTimes when Dedimania closes the socket without response", async () => {
+    let setTimesAttempts = 0;
+    const rawServer = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        data(socket, chunk) {
+          const text = Buffer.from(chunk).toString("utf8");
+          if (text.includes("POST")) {
+            setTimesAttempts++;
+            if (setTimesAttempts === 1) {
+              const body = xmlRpcCodec.encodeMethodResponse([
+                [{ SessionId: "sid_drop_test", MaxRank: 15 }],
+                [{ methods: [] }],
+              ]);
+              socket.write(
+                `HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`
+              );
+              socket.end();
+              return;
+            }
+            socket.end();
+          }
+        },
+      },
+    });
+    const db = openSqliteDatabase(":memory:");
+    try {
+      const client = createDedimaniaClient({
+        serverId: "drop_srv",
+        db,
+        config: { enabled: true, login: "tm_drop", code: "secret", url: `http://127.0.0.1:${rawServer.port}/Dedimania` },
+        codec: xmlRpcCodec,
+        logger: silentLogger,
+        maxRetries: 3,
+        minRequestSpacingMs: 0,
+      });
+
+      const session = await client.openSession({
+        serverVersion: "3.3.0",
+        serverBuild: "2020-01-01",
+        packmask: "Valley",
+        path: "World",
+      });
+      expect(session?.sessionId).toBe("sid_drop_test");
+
+      client.stagePendingTimes({
+        map: {
+          uid: "big_replay_map",
+          name: "Long Map",
+          environment: "Valley",
+          author: "author",
+          nbCheckpoints: 10,
+          nbLaps: 1,
+          authorTime: 60000,
+        },
+        gameMode: "TA",
+        times: [{ login: "alice", best: 55000, checkpoints: [10000, 55000] }],
+        vReplay: new Uint8Array(1024),
+      });
+      expect(client.getPendingCount()).toBe(1);
+
+      const flushed = await client.flushPending("big_replay_map");
+      expect(flushed).toBe(0);
+      expect(setTimesAttempts).toBe(2);
+      expect(client.getPendingCount()).toBe(0);
+    } finally {
+      rawServer.stop(true);
+      db.close();
+    }
+  });
 });

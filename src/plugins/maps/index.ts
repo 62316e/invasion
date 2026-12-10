@@ -400,12 +400,6 @@ export const mapsPlugin = definePlugin({
     sdk.events.on("mapBegin", async ({ server, map }) => {
       jukeboxAppliedByServer.delete(server.id);
       nextMapAnnouncedByServer.delete(server.id);
-      if (map && map.nbCheckpoints === 1 && sdk.settings.getEffective<boolean>(server.id, "maps", "skipNoCheckpoint", true)) {
-        const t = sdk.getTheme(server.id);
-        await server.sendChat(`${t.chat.warning}Skipping ${sdk.formatMap(map.name, t.chat.warning)} ${t.chat.warning}because it has no checkpoints.`);
-        await server.skipMap();
-        return;
-      }
       if (map) {
         maps.upsertMaps([{ ...map, nameStripped: sdk.chat.stripFormatting(map.name) }]);
         maps.recordHistory(server.id, {
@@ -672,10 +666,6 @@ export const mapsPlugin = definePlugin({
       const header = maps.parseGbxHeader(download.bytes);
       if (!header) {
         await reply(`${t.chat.error}Downloaded file is not a readable GBX map.`);
-        return;
-      }
-      if (header.nbCheckpoints === 1) {
-        await reply(`${t.chat.error}MX #${mxId} has no checkpoints (finish only), not added.`);
         return;
       }
 

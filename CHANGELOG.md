@@ -2,6 +2,11 @@
 
 All notable changes to **Invasion** are documented in this file.
 
+## [0.1.44] - 2026-12-10
+
+### Changed
+- **Keep 0-CP filtering strictly to `//rmx` / `//addpack`:** Removed automatic `mapBegin` skipping of finish-only maps already on the server and removed the 0-CP block on explicit `/mx add <id>` commands.
+
 ## [0.1.43] - 2026-12-10
 
 ### Fixed

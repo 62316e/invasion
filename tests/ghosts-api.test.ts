@@ -92,6 +92,7 @@ describe("ghosts Openplanet HTTP API", () => {
         mapUid: string | null;
         request: null | { seq: number; mode: string; url: string | null; label?: string | null };
         available: {
+          best: null | { url: string; login: string; timeMs: number };
           mxWr: null | { url: string; login: string; timeMs: number };
         };
       }
@@ -111,21 +112,54 @@ describe("ghosts Openplanet HTTP API", () => {
       expect(initial!.serverLogin).toBe("tm_ghost");
       expect(initial!.mapUid).toBe("mock_map_uid_001");
       expect(initial!.request).toBeNull();
+      expect(initial!.available.best?.url).toBe("https://tm.mania.exchange/recordgbx/411524");
       expect(initial!.available.mxWr?.url).toBe("https://tm.mania.exchange/recordgbx/411524");
       expect(initial!.available.mxWr?.timeMs).toBe(43040);
 
-      tmServer.emitCallback("ManiaPlanet.PlayerChat", [1, "alice", "/ghost mx", true]);
+      tmServer.emitCallback("ManiaPlanet.PlayerChat", [1, "alice", "/ghost auto", true]);
       await Bun.sleep(40);
 
       const activeRes = await fetch(`${baseUrl}/api/ghost/alice`);
       expect(activeRes.status).toBe(200);
       const active = (await activeRes.json()) as {
-        request: { seq: number; mode: string; url: string | null; label: string | null } | null;
+        request: { seq: number; mode: string; url: string | null; label: string | null; updatedAt: number } | null;
       };
       expect(active.request?.seq).toBe(1);
       expect(active.request?.mode).toBe("mx");
       expect(active.request?.url).toBe("https://tm.mania.exchange/recordgbx/411524");
       expect(active.request?.label).toContain("PIAAxMiki");
+
+      const statusRes = await fetch(`${baseUrl}/api/ghost/status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          login: "alice",
+          server: "tm_ghost",
+          reqKey: `${active.request!.seq}:${active.request!.updatedAt}`,
+          ok: true,
+          label: active.request!.label,
+          message: "Loaded",
+        }),
+      });
+      expect(statusRes.status).toBe(200);
+      const dupStatusRes = await fetch(`${baseUrl}/api/ghost/status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          login: "alice",
+          server: "tm_ghost",
+          reqKey: `${active.request!.seq}:${active.request!.updatedAt}`,
+          ok: true,
+          label: active.request!.label,
+        }),
+      });
+      expect(((await dupStatusRes.json()) as { duplicate?: boolean }).duplicate).toBe(true);
+      const badKeyRes = await fetch(`${baseUrl}/api/ghost/status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ login: "alice", server: "tm_ghost", reqKey: "999:0", ok: true }),
+      });
+      expect(badKeyRes.status).toBe(409);
 
       tmServer.emitCallback("ManiaPlanet.PlayerChat", [1, "alice", "/ghost off", true]);
       await Bun.sleep(40);
@@ -140,6 +174,29 @@ describe("ghosts Openplanet HTTP API", () => {
 
       const badMethod = await fetch(`${baseUrl}/api/ghost/alice`, { method: "POST" });
       expect(badMethod.status).toBe(405);
+
+      tmServer.emitCallback("ManiaPlanet.PlayerChat", [1, "alice", "//rmx help", true]);
+      tmServer.emitCallback("ManiaPlanet.PlayerChat", [1, "alice", "/ping help", true]);
+      tmServer.emitCallback("ManiaPlanet.PlayerChat", [1, "alice", "//skip ?", true]);
+      tmServer.emitCallback("ManiaPlanet.PlayerChat", [1, "alice", "/help ghost", true]);
+      tmServer.emitCallback("ManiaPlanet.PlayerChat", [1, "alice", "/help", true]);
+      await Bun.sleep(60);
+
+      const privateChats = tmServer.calls
+        .filter((c) => c.method === "ChatSendServerMessageToLogin" && c.params[1] === "alice")
+        .map((c) => String(c.params[0]));
+      expect(privateChats.some((m) => m.includes("//rmx") && m.includes("awards:N"))).toBe(true);
+      expect(privateChats.some((m) => m.includes("/ping") && m.includes("No parameters."))).toBe(true);
+      expect(privateChats.some((m) => m.includes("//skip") && m.includes("No parameters."))).toBe(true);
+      expect(privateChats.some((m) => m.includes("/ghost") && m.includes("auto|mx|local"))).toBe(true);
+
+      const helpWindows = tmServer.calls.filter(
+        (c) =>
+          c.method === "SendDisplayManialinkPageToLogin" &&
+          c.params[0] === "alice" &&
+          String(c.params[1]).includes("COMMANDS HELP")
+      );
+      expect(helpWindows.length).toBeGreaterThanOrEqual(1);
     } finally {
       await orchestrator.stop();
       await tmServer.stop();

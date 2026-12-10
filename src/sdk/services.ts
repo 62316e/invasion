@@ -182,6 +182,7 @@ export interface DedimaniaService {
   getPlayerRecord(serverId: string, login: string): DedimaniaRecord | null;
   flushOutbox(serverId: string): Promise<number>;
   getPlayerKnownUids?(login: string): Promise<ReadonlySet<string>>;
+  hasPlayerRecordOnMap?(login: string, mapUid: string): Promise<boolean | null>;
   getPlayerMapRanks?(login: string): ReadonlyMap<string, number>;
 }
 

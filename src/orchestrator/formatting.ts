@@ -3,11 +3,16 @@ import type { PlayerStore, ResolvedTheme, SettingsStore, ThemeProvider } from ".
 export function resolveServerTheme(
   settings: SettingsStore,
   theme: ThemeProvider,
-  serverId: string
+  serverId: string,
+  defaultChatPrefix?: string
 ): ResolvedTheme {
   const globalOverrides = settings.list("global", "theme");
   const serverOverrides = settings.list(serverId, "theme");
-  return theme.resolve({ ...globalOverrides, ...serverOverrides });
+  const merged: Record<string, unknown> = { ...globalOverrides, ...serverOverrides };
+  if (merged.prefix === undefined && defaultChatPrefix !== undefined) {
+    merged.prefix = defaultChatPrefix;
+  }
+  return theme.resolve(merged);
 }
 
 export function formatPlayerName(

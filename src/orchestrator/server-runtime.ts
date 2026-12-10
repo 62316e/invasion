@@ -21,6 +21,7 @@ import { resolveServerTheme } from "./formatting.ts";
 
 export interface ServerRuntimeDeps {
   readonly config: ServerConfig;
+  readonly defaultChatPrefix?: string;
   readonly logger: Logger;
   readonly players: PlayerStore;
   readonly settings: SettingsStore;
@@ -115,20 +116,26 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
     logger.info("Match phase changed", { from: tr.from, to: tr.to, event: tr.event });
   });
 
-  const currentTheme = () => resolveServerTheme(settings, theme, config.id);
+  const currentTheme = () => resolveServerTheme(settings, theme, config.id, deps.defaultChatPrefix);
+
+  const resolveChatPrefix = (): string => {
+    const customPrefix = settings.getEffective<string | null>(config.id, "chat", "prefix", null);
+    if (typeof customPrefix === "string") {
+      return theme.resolve({
+        ...settings.list("global", "theme"),
+        ...settings.list(config.id, "theme"),
+        prefix: customPrefix,
+      }).prefix;
+    }
+    return currentTheme().prefix;
+  };
 
   const sendChat = async (message: string): Promise<void> => {
-    const t = currentTheme();
-    const customPrefix = settings.getEffective<string | null>(config.id, "chat", "prefix", null);
-    const prefix = customPrefix ?? t.prefix;
-    await rpc.call("ChatSendServerMessage", `${prefix}${message}`);
+    await rpc.call("ChatSendServerMessage", `${resolveChatPrefix()}${message}`);
   };
 
   const sendChatToLogin = async (login: string, message: string): Promise<void> => {
-    const t = currentTheme();
-    const customPrefix = settings.getEffective<string | null>(config.id, "chat", "prefix", null);
-    const prefix = customPrefix ?? t.prefix;
-    await rpc.call("ChatSendServerMessageToLogin", `${prefix}${message}`, login);
+    await rpc.call("ChatSendServerMessageToLogin", `${resolveChatPrefix()}${message}`, login);
   };
 
   const sendManiaLinkAll = async (xml: string, timeout = 0, hideClick = false): Promise<void> => {
@@ -143,7 +150,50 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
     await rpc.call("SendHideManialinkPage");
   };
 
+  const persistTempLimit = (): void => {
+    if (limitExtended && currentMap?.uid) {
+      settings.set(config.id, "server", "tempLimitRestore", {
+        mapUid: currentMap.uid,
+        initialTimeLimit,
+        initialPointsLimit,
+      });
+    } else {
+      settings.remove(config.id, "server", "tempLimitRestore");
+    }
+  };
+
   const syncModeScriptLimits = async (): Promise<void> => {
+    const saved = settings.get<{
+      mapUid?: unknown;
+      initialTimeLimit?: unknown;
+      initialPointsLimit?: unknown;
+    } | null>(config.id, "server", "tempLimitRestore", null);
+    if (saved && typeof saved === "object" && typeof saved.mapUid === "string") {
+      const savedTime = typeof saved.initialTimeLimit === "number" ? saved.initialTimeLimit : null;
+      const savedPoints = typeof saved.initialPointsLimit === "number" ? saved.initialPointsLimit : null;
+      if (currentMap?.uid && currentMap.uid === saved.mapUid) {
+        initialTimeLimit = savedTime;
+        initialPointsLimit = savedPoints;
+        limitExtended = true;
+        return;
+      }
+      if (currentMap?.uid && currentMap.uid !== saved.mapUid) {
+        try {
+          if (savedTime !== null) {
+            await rpc.call("SetModeScriptSettings", { S_TimeLimit: savedTime });
+          } else if (savedPoints !== null) {
+            await rpc.call("SetModeScriptSettings", { S_PointsLimit: savedPoints });
+          }
+        } catch (error) {
+          logger.warn("Failed to restore persisted ModeScript limit on map change", { error: String(error) });
+        }
+        initialTimeLimit = savedTime;
+        initialPointsLimit = savedPoints;
+        limitExtended = false;
+        settings.remove(config.id, "server", "tempLimitRestore");
+        return;
+      }
+    }
     try {
       const raw = await rpc.call("GetModeScriptSettings");
       if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
@@ -172,6 +222,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
       logger.warn("Failed to restore initial ModeScript limit on EndMap", { error: String(error) });
     } finally {
       limitExtended = false;
+      settings.remove(config.id, "server", "tempLimitRestore");
     }
   };
 
@@ -218,7 +269,6 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         } catch (error) {
           logger.error("Failed to send stop chat notification", { error: String(error) });
         }
-        await restoreExtendedLimitIfNeeded();
         await applyCustomUiProperties(false);
         if (onHudShutdown) {
           try {
@@ -298,6 +348,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         const appliedDelta = newLimit - currentLimit;
         await rpc.call("SetModeScriptSettings", { S_TimeLimit: newLimit });
         limitExtended = initialTimeLimit !== null && newLimit !== initialTimeLimit;
+        persistTempLimit();
         return { ok: true, kind: "time", addedSeconds: appliedDelta, newLimit };
       }
       if (typeof ms.S_PointsLimit === "number") {
@@ -314,6 +365,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         const appliedDelta = newLimit - currentLimit;
         await rpc.call("SetModeScriptSettings", { S_PointsLimit: newLimit });
         limitExtended = initialPointsLimit !== null && newLimit !== initialPointsLimit;
+        persistTempLimit();
         return { ok: true, kind: "points", addedPoints: appliedDelta, newLimit };
       }
       return { ok: false, reason: "Current game mode does not support extending time or points." };
@@ -333,6 +385,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         const target = Math.max(1, Math.round(amount * 60));
         await rpc.call("SetModeScriptSettings", { S_TimeLimit: target });
         limitExtended = target !== initialTimeLimit;
+        persistTempLimit();
         return { ok: true, kind: "time", addedSeconds: target - currentLimit, newLimit: target };
       }
       if (typeof ms.S_PointsLimit === "number") {
@@ -343,6 +396,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         const target = Math.max(1, Math.round(amount));
         await rpc.call("SetModeScriptSettings", { S_PointsLimit: target });
         limitExtended = target !== initialPointsLimit;
+        persistTempLimit();
         return { ok: true, kind: "points", addedPoints: target - currentLimit, newLimit: target };
       }
       return { ok: false, reason: "Current game mode does not support setting time or points limit." };
@@ -359,6 +413,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         const target = initialTimeLimit ?? currentLimit;
         await rpc.call("SetModeScriptSettings", { S_TimeLimit: target });
         limitExtended = false;
+        persistTempLimit();
         return { ok: true, kind: "time", addedSeconds: target - currentLimit, newLimit: target };
       }
       if (typeof ms.S_PointsLimit === "number") {
@@ -366,6 +421,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         const target = initialPointsLimit ?? currentLimit;
         await rpc.call("SetModeScriptSettings", { S_PointsLimit: target });
         limitExtended = false;
+        persistTempLimit();
         return { ok: true, kind: "points", addedPoints: target - currentLimit, newLimit: target };
       }
       return { ok: false, reason: "Current game mode does not support resetting time or points." };
@@ -382,6 +438,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         const target = Math.max(1, Math.round(amount * 60));
         initialTimeLimit = target;
         limitExtended = false;
+        persistTempLimit();
         await rpc.call("SetModeScriptSettings", { S_TimeLimit: target });
         await runtime.saveMatchSettings();
         return { ok: true, kind: "time", addedSeconds: target - currentLimit, newLimit: target };
@@ -391,6 +448,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         const target = Math.max(1, Math.round(amount));
         initialPointsLimit = target;
         limitExtended = false;
+        persistTempLimit();
         await rpc.call("SetModeScriptSettings", { S_PointsLimit: target });
         await runtime.saveMatchSettings();
         return { ok: true, kind: "points", addedPoints: target - currentLimit, newLimit: target };

@@ -158,6 +158,7 @@ export function createInvasionOrchestrator(
   for (const serverConfig of config.servers) {
     const runtime = createServerRuntime({
       config: serverConfig,
+      defaultChatPrefix: serverConfig.chatPrefix ?? config.chatPrefix,
       logger,
       players,
       settings,

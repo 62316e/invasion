@@ -452,7 +452,9 @@ export const menuPlugin = definePlugin({
       const id = Number.parseInt(actionCtx.action.slice("inv:menu:grp:del:".length), 10);
       const target = sdk.adminGroups.listGroups().find((g) => g.id === id);
       if (target) {
+        const t = sdk.getTheme(actionCtx.serverId);
         sdk.adminGroups.deleteGroup(target.name, target.scope);
+        await server.sendChatToLogin(actionCtx.login, `${t.chat.warning}Deleted admin group "${target.name}".`);
         await sdk.hud.renderServer(server, true);
       }
       await openAdminGroupsWindow(server, actionCtx.login);
@@ -465,7 +467,12 @@ export const menuPlugin = definePlugin({
       const group = sdk.adminGroups.listGroups().find((g) => g.id === id);
       const memberLogin = (actionCtx.entries.member_login ?? "").trim();
       if (group && memberLogin) {
+        const t = sdk.getTheme(actionCtx.serverId);
         sdk.adminGroups.addMember(group.name, memberLogin, group.scope);
+        await server.sendChatToLogin(
+          actionCtx.login,
+          `${t.chat.success}Added ${t.chat.accent}${memberLogin}${t.chat.success} to admin group "${group.name}".`
+        );
         await sdk.hud.renderServer(server, true);
       }
       if (Number.isFinite(id)) {
@@ -483,7 +490,12 @@ export const menuPlugin = definePlugin({
       const memberLogin = rest.slice(sepIdx + 1);
       const group = sdk.adminGroups.listGroups().find((g) => g.id === id);
       if (group && memberLogin) {
+        const t = sdk.getTheme(actionCtx.serverId);
         sdk.adminGroups.removeMember(group.name, memberLogin, group.scope);
+        await server.sendChatToLogin(
+          actionCtx.login,
+          `${t.chat.warning}Removed ${t.chat.accent}${memberLogin}${t.chat.warning} from admin group "${group.name}".`
+        );
         await sdk.hud.renderServer(server, true);
       }
       if (Number.isFinite(id)) {
@@ -502,10 +514,19 @@ export const menuPlugin = definePlugin({
       if (!MANAGEABLE_PERMISSIONS.includes(perm)) return;
       const group = sdk.adminGroups.listGroups().find((g) => g.id === id);
       if (group) {
+        const t = sdk.getTheme(actionCtx.serverId);
         if (group.permissions.includes(perm)) {
           sdk.adminGroups.revokePermission(group.name, perm, group.scope);
+          await server.sendChatToLogin(
+            actionCtx.login,
+            `${t.chat.warning}Revoked ${t.chat.accent}${perm}${t.chat.warning} from "${group.name}".`
+          );
         } else {
           sdk.adminGroups.grantPermission(group.name, perm, group.scope);
+          await server.sendChatToLogin(
+            actionCtx.login,
+            `${t.chat.success}Granted ${t.chat.accent}${perm}${t.chat.success} to "${group.name}".`
+          );
         }
         await sdk.hud.renderServer(server, true);
       }
@@ -545,6 +566,9 @@ export const menuPlugin = definePlugin({
       if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.PLAYER_BAN)) return;
       const target = actionCtx.action.slice("inv:menu:unban:".length);
       await server.unbanPlayer(target);
+      await server.sendChat(
+        `Admin ${sdk.formatPlayer(actionCtx.serverId, actionCtx.login)} unbanned ${sdk.formatPlayer(actionCtx.serverId, target)}.`
+      );
       await openModListsWindow(server, actionCtx.login);
     });
 
@@ -553,6 +577,9 @@ export const menuPlugin = definePlugin({
       if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.PLAYER_BLACKLIST)) return;
       const target = actionCtx.action.slice("inv:menu:unblack:".length);
       await server.unblacklistPlayer(target);
+      await server.sendChat(
+        `Admin ${sdk.formatPlayer(actionCtx.serverId, actionCtx.login)} removed ${sdk.formatPlayer(actionCtx.serverId, target)} from blacklist.`
+      );
       await openModListsWindow(server, actionCtx.login);
     });
 
@@ -561,6 +588,9 @@ export const menuPlugin = definePlugin({
       if (!server || !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.PLAYER_MUTE)) return;
       const target = actionCtx.action.slice("inv:menu:unmute:".length);
       await server.unmutePlayer(target);
+      await server.sendChat(
+        `Admin ${sdk.formatPlayer(actionCtx.serverId, actionCtx.login)} unmuted ${sdk.formatPlayer(actionCtx.serverId, target)}.`
+      );
       await openModListsWindow(server, actionCtx.login);
     });
 
@@ -670,9 +700,14 @@ export const menuPlugin = definePlugin({
       if (act === "pass" && canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.VOTE_MANAGE)) {
         const votes = sdk.services.get<VoteManager>("votes");
         const passed = votes?.passVote(actionCtx.serverId);
-        if (passed?.kind === "skip") await server.skipMap();
-        else if (passed?.kind === "restart") await server.restartMap();
-        else if (passed?.kind === "extend") await server.extendLimit();
+        if (!passed) {
+          await server.sendChatToLogin(actionCtx.login, `${t.chat.muted}No active vote to pass.`);
+        } else {
+          await server.sendChat(`Admin ${adminTag} passed vote: ${t.chat.accent}${passed.label}.`);
+          if (passed.kind === "skip") await server.skipMap();
+          else if (passed.kind === "restart") await server.restartMap();
+          else if (passed.kind === "extend") await server.extendLimit();
+        }
         await sdk.hud.renderServer(server);
         await openAdminPanel(server, actionCtx.login);
         return;
@@ -681,6 +716,8 @@ export const menuPlugin = definePlugin({
         const votes = sdk.services.get<VoteManager>("votes");
         if (votes?.cancelVote(actionCtx.serverId)) {
           await server.sendChat(`Admin ${adminTag} cancelled the vote.`);
+        } else {
+          await server.sendChatToLogin(actionCtx.login, `${t.chat.muted}No active vote to cancel.`);
         }
         await sdk.hud.renderServer(server);
         await openAdminPanel(server, actionCtx.login);
@@ -703,6 +740,12 @@ export const menuPlugin = definePlugin({
       if (act === "hudtoggle") {
         const next = !sdk.hud.store.isMoveMode(actionCtx.serverId, actionCtx.login);
         sdk.hud.store.setMoveMode(actionCtx.serverId, actionCtx.login, next);
+        await server.sendChatToLogin(
+          actionCtx.login,
+          next
+            ? `${t.chat.info}HUD move mode enabled — drag widgets to reposition, then lock HUD.`
+            : `${t.chat.success}HUD locked.`
+        );
         await sdk.hud.closeWindow(server, actionCtx.login);
         await sdk.hud.renderPlayer(server, actionCtx.login, true);
       }

@@ -71,6 +71,7 @@ function parseServerConfig(raw: unknown, index: number): ServerConfig {
       typeof maxReconnectDelayMs === "number" && maxReconnectDelayMs > 0 ? maxReconnectDelayMs : undefined,
     dedimania: parseDedimaniaConfig(obj.dedimania, `servers[${index}].dedimania`),
     superAdmins: parseStringArray(obj.superAdmins),
+    chatPrefix: typeof obj.chatPrefix === "string" ? obj.chatPrefix : undefined,
   };
 }
 
@@ -128,7 +129,8 @@ export function loadConfigFromJson(jsonText: string): InvasionConfig {
   const plugins = parseStringArray(root.plugins);
   const disabledPlugins = parseStringArray(root.disabledPlugins);
   const superAdmins = parseStringArray(root.superAdmins);
-  return { databasePath, servers, statusHttp, backup, plugins, disabledPlugins, superAdmins };
+  const chatPrefix = typeof root.chatPrefix === "string" ? root.chatPrefix : undefined;
+  return { databasePath, servers, statusHttp, backup, plugins, disabledPlugins, superAdmins, chatPrefix };
 }
 
 export function loadConfigFile(filePath: string): InvasionConfig {

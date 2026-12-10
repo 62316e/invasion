@@ -126,6 +126,8 @@ export const mapSuggestionPlugin = definePlugin({
       const id = Number.parseInt(actionCtx.action.slice("inv:wish:reject:".length), 10);
       if (Number.isFinite(id)) {
         store.setStatus(id, "rejected");
+        const t = sdk.getTheme(actionCtx.serverId);
+        await server.sendChatToLogin(actionCtx.login, `${t.chat.warning}Rejected map suggestion #${id}.`);
       }
       await openWindow(server, actionCtx.login, 1);
     });

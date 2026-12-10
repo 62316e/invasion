@@ -16,6 +16,7 @@ export interface ServerConfig {
   readonly maxReconnectDelayMs?: number;
   readonly dedimania?: DedimaniaServerConfig;
   readonly superAdmins?: readonly string[];
+  readonly chatPrefix?: string;
 }
 
 export interface StatusHttpConfig {
@@ -41,4 +42,5 @@ export interface InvasionConfig {
   readonly plugins?: readonly string[];
   readonly disabledPlugins?: readonly string[];
   readonly superAdmins?: readonly string[];
+  readonly chatPrefix?: string;
 }

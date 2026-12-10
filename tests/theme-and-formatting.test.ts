@@ -35,10 +35,16 @@ describe("theme module (dark palette)", () => {
     const resolved = provider.resolve({ primary: "purple", success: "#30d158" });
     expect(resolved.hex.primary).toBe("db34f2");
     expect(resolved.hex.success).toBe("30d158");
-    expect(resolved.prefix).toContain("Invasion");
-    expect(resolved.prefix).toContain(": ");
-    expect(resolved.prefix).not.toContain("»");
-    expect(resolved.prefix).not.toContain("|");
+    expect(resolved.prefix).toContain(">");
+    expect(resolved.prefix).not.toContain(":");
+    expect(resolved.prefix).not.toContain("Invasion");
+
+    const customPlain = provider.resolve({ prefix: ">>" });
+    expect(customPlain.prefix).toContain(">>");
+    expect(customPlain.prefix).not.toContain(":");
+
+    const customTemplate = provider.resolve({ primary: "blue", prefix: "{primary}$o>$z$s {text}" });
+    expect(customTemplate.prefix).toBe("$09f$o>$z$s $eef");
   });
 });
 

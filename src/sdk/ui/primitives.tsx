@@ -25,7 +25,7 @@ export const BRAND_UI = {
   surfaceStyle: "BgsPlayerCard",
   surfaceSubstyle: "BgCardSystem",
   fontStyle: "TextStaticSmall",
-  headerTextSize: 1.05,
+  headerTextSize: 1.0,
   bodyTextSize: 1.0,
   smallTextSize: 0.92,
   buttonTextSize: 1.0,
@@ -275,7 +275,7 @@ export function RoundedHeader(props: {
         size={`${innerW - textX - 1.8} ${innerH - 0.6}`}
         valign="center2"
         style={BRAND_UI.fontStyle}
-        text={title}
+        text={`$o$n${title}`}
         textsize={BRAND_UI.headerTextSize}
         textcolor={accentHex}
         textemboss={1}
@@ -349,7 +349,7 @@ export function ActionButton(props: {
         <>
           <BrandIcon
             name={icon}
-            pos={`2.4 ${-height / 2}`}
+            pos={`2.0 ${-height / 2}`}
             size={iconSize}
             colorHex={fgHex}
             assetsBaseUrl={assetsBaseUrl}
@@ -358,9 +358,9 @@ export function ActionButton(props: {
             zIndex={3}
           />
           <label
-            pos={`${width / 2 + 1.4} ${-height / 2}`}
+            pos={`${2.0 + iconSize + 1.2 + Math.max(2, width - (2.0 + iconSize + 1.2) - 1.4) / 2} ${-height / 2}`}
             z-index={3}
-            size={`${width - iconSize - 3.6} ${height - 0.6}`}
+            size={`${Math.max(4, width - (2.0 + iconSize + 1.2) - 1.6)} ${height - 0.6}`}
             halign="center"
             valign="center2"
             style={BRAND_UI.fontStyle}

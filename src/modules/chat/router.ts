@@ -1,4 +1,12 @@
-import type { ChatCommandDefinition, ChatRouter, ParsedCommand } from "../../contracts/index.ts";
+import type {
+  ChatCommandContext,
+  ChatCommandDefinition,
+  ChatHelpHandler,
+  ChatRouter,
+  ChatSubcommandHelp,
+  CommandHelpInfo,
+  ParsedCommand,
+} from "../../contracts/index.ts";
 import { stripFormatting } from "./formatter.ts";
 
 function tokenize(input: string): string[] {
@@ -28,10 +36,80 @@ function tokenize(input: string): string[] {
   return tokens;
 }
 
+function isHelpToken(arg: string | undefined): boolean {
+  if (!arg) {
+    return false;
+  }
+  const lower = arg.trim().toLowerCase();
+  return lower === "help" || lower === "?";
+}
+
+function extractUsage(
+  rawSummary: string,
+  explicitUsage: string | undefined
+): { readonly summary: string; readonly usage: string | null } {
+  if (explicitUsage !== undefined) {
+    const trimmed = explicitUsage.trim();
+    return { summary: rawSummary.trim(), usage: trimmed.length > 0 ? trimmed : null };
+  }
+  const match = /\s*\(([/]{1,2}[^)]+)\)\s*$/.exec(rawSummary);
+  if (match && match[1]) {
+    const cleanSummary = rawSummary.slice(0, match.index).trim();
+    return {
+      summary: cleanSummary.length > 0 ? cleanSummary : rawSummary.trim(),
+      usage: match[1].trim(),
+    };
+  }
+  return { summary: rawSummary.trim(), usage: null };
+}
+
+function toCommandHelp(def: ChatCommandDefinition): CommandHelpInfo {
+  const isAdmin = Boolean(def.adminShortcut || def.name.toLowerCase() === "admin");
+  const displayName = def.adminShortcut ? `//${def.name}` : `/${def.name}`;
+  const extracted = extractUsage(def.summary, def.usage);
+  return {
+    displayName,
+    name: def.name,
+    aliases: def.aliases ?? [],
+    summary: extracted.summary,
+    usage: extracted.usage,
+    isAdmin,
+  };
+}
+
+function toSubcommandHelp(sub: ChatSubcommandHelp): CommandHelpInfo {
+  const extracted = extractUsage(sub.summary, sub.usage);
+  return {
+    displayName: `//${sub.name}`,
+    name: sub.name,
+    aliases: sub.aliases ?? [],
+    summary: extracted.summary,
+    usage: extracted.usage,
+    isAdmin: true,
+  };
+}
+
+function defaultFormatHelp(help: CommandHelpInfo): string {
+  const aliases = help.aliases.length > 0 ? ` (aliases: ${help.aliases.join(", ")})` : "";
+  const params = help.usage ? `Usage: ${help.usage}` : "No parameters.";
+  return `${help.displayName}${aliases} — ${help.summary} | ${params}`;
+}
+
 export function createChatRouter(): ChatRouter {
   const byName = new Map<string, ChatCommandDefinition>();
   const byAdminShortcut = new Map<string, ChatCommandDefinition>();
+  const adminSubByName = new Map<string, CommandHelpInfo>();
+  const adminSubList: CommandHelpInfo[] = [];
   const definitions: ChatCommandDefinition[] = [];
+  let helpHandler: ChatHelpHandler | null = null;
+
+  const emitHelp = async (help: CommandHelpInfo, ctx: ChatCommandContext): Promise<void> => {
+    if (helpHandler) {
+      await helpHandler(help, ctx);
+      return;
+    }
+    await ctx.reply(defaultFormatHelp(help));
+  };
 
   const parse = (text: string): ParsedCommand | null => {
     const trimmed = text.trim();
@@ -63,6 +141,54 @@ export function createChatRouter(): ChatRouter {
     };
   };
 
+  const lookupHelp = (rawQuery: string): CommandHelpInfo | null => {
+    const trimmed = rawQuery.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const preferAdmin = trimmed.startsWith("//");
+    const stripped = trimmed.replace(/^\/+/, "").trim();
+    const parts = stripped.split(/\s+/).filter(Boolean);
+    const first = parts[0]?.toLowerCase() ?? "";
+    if (!first) {
+      return null;
+    }
+    if (first === "admin" && parts[1]) {
+      const sub = parts[1].toLowerCase();
+      const shortcut = byAdminShortcut.get(sub);
+      if (shortcut) {
+        return toCommandHelp(shortcut);
+      }
+      return adminSubByName.get(sub) ?? null;
+    }
+    if (preferAdmin) {
+      const shortcut = byAdminShortcut.get(first);
+      if (shortcut) {
+        return toCommandHelp(shortcut);
+      }
+      const subHelp = adminSubByName.get(first);
+      if (subHelp) {
+        return subHelp;
+      }
+    }
+    const direct = byName.get(first);
+    if (direct) {
+      return toCommandHelp(direct);
+    }
+    return adminSubByName.get(first) ?? null;
+  };
+
+  const listHelp = (): readonly CommandHelpInfo[] => {
+    const out: CommandHelpInfo[] = [];
+    for (const def of definitions) {
+      out.push(toCommandHelp(def));
+    }
+    for (const sub of adminSubList) {
+      out.push(sub);
+    }
+    return out;
+  };
+
   return {
     register(definition: ChatCommandDefinition): void {
       const normalized = definition.name.toLowerCase();
@@ -84,10 +210,28 @@ export function createChatRouter(): ChatRouter {
           byAdminShortcut.set(normalizedAlias, definition);
         }
       }
+      if (normalized === "admin" && definition.subcommands) {
+        for (const sub of definition.subcommands) {
+          const info = toSubcommandHelp(sub);
+          adminSubList.push(info);
+          adminSubByName.set(sub.name.toLowerCase(), info);
+          for (const alias of sub.aliases ?? []) {
+            adminSubByName.set(alias.toLowerCase(), info);
+          }
+        }
+      }
     },
 
     list(): readonly ChatCommandDefinition[] {
       return definitions;
+    },
+
+    listHelp,
+
+    lookupHelp,
+
+    setHelpHandler(handler: ChatHelpHandler): void {
+      helpHandler = handler;
     },
 
     parse,
@@ -99,12 +243,27 @@ export function createChatRouter(): ChatRouter {
       }
       if (parsed.command === "admin" && parsed.args.length > 0) {
         const sub = parsed.args[0]?.toLowerCase() ?? "";
+        const rest = parsed.args.slice(1);
         const shortcut = byAdminShortcut.get(sub);
         if (shortcut) {
-          await shortcut.execute({
+          const cmdCtx: ChatCommandContext = {
             ...context,
             command: sub,
-            args: parsed.args.slice(1),
+            args: rest,
+          };
+          if (rest.length === 1 && isHelpToken(rest[0])) {
+            await emitHelp(toCommandHelp(shortcut), cmdCtx);
+            return true;
+          }
+          await shortcut.execute(cmdCtx);
+          return true;
+        }
+        const subHelp = adminSubByName.get(sub);
+        if (subHelp && rest.length === 1 && isHelpToken(rest[0])) {
+          await emitHelp(subHelp, {
+            ...context,
+            command: sub,
+            args: rest,
           });
           return true;
         }
@@ -113,11 +272,16 @@ export function createChatRouter(): ChatRouter {
       if (!handler) {
         return false;
       }
-      await handler.execute({
+      const cmdCtx: ChatCommandContext = {
         ...context,
         command: parsed.command,
         args: parsed.args,
-      });
+      };
+      if (parsed.args.length === 1 && isHelpToken(parsed.args[0])) {
+        await emitHelp(toCommandHelp(handler), cmdCtx);
+        return true;
+      }
+      await handler.execute(cmdCtx);
       return true;
     },
 

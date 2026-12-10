@@ -1,5 +1,6 @@
 {
   "databasePath": "data/invasion.sqlite",
+  "chatPrefix": ">",
   "superAdmins": ["your_login"],
   "statusHttp": {
     "enabled": true,

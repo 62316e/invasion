@@ -13,7 +13,7 @@ import {
 } from "../../sdk/index.ts";
 import { createDedimaniaClient } from "./client.ts";
 import type { DedimaniaClient, DedimaniaServerPayload, DedimaniaTimeEntry } from "./types.ts";
-import { createDedimaniaWebStatsFetcher } from "./web-stats.ts";
+import { createDedimaniaMapRecordChecker, createDedimaniaWebStatsFetcher } from "./web-stats.ts";
 import { createDedimaniaWrStore } from "./wr-store.ts";
 
 export { createDedimaniaClient } from "./client.ts";
@@ -40,6 +40,7 @@ export const dedimaniaPlugin = definePlugin({
     const stateByServer = new Map<string, ServerDediState>();
     const wrStore = createDedimaniaWrStore(sdk.db);
     const fetchWebStats = createDedimaniaWebStatsFetcher();
+    const checkPlayerMapRecord = createDedimaniaMapRecordChecker();
 
     for (const server of sdk.servers.list()) {
       const dediCfg = server.config.dedimania;
@@ -94,6 +95,13 @@ export const dedimaniaPlugin = definePlugin({
           }
         }
         return set;
+      },
+      async hasPlayerRecordOnMap(login: string, mapUid: string): Promise<boolean | null> {
+        const knownRanks = wrStore.getPlayerMapRanks(login);
+        if (knownRanks.has(mapUid)) {
+          return true;
+        }
+        return checkPlayerMapRecord(login, mapUid);
       },
       getPlayerMapRanks(login: string): ReadonlyMap<string, number> {
         const ranks = wrStore.getPlayerMapRanks(login);

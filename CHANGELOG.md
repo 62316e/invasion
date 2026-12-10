@@ -2,6 +2,24 @@
 
 All notable changes to **Invasion** are documented in this file.
 
+## [0.1.40] - 2026-12-10
+
+### Added
+- **Universal command help & Help window:** `<cmd> help` and `<cmd> ?` now work on every `/` and `//` command (reporting `No parameters.` when none exist), `/help <cmd>` prints detailed usage in chat, and `/help` opens a paged **Commands Help** window with `ALL / PLAYER / ADMIN` tabs.
+- **Configurable `chatPrefix` in JSON:** Added optional `chatPrefix` on global and per-server config (`servers.json` / `servers.example.json`), changed the default prefix to bold `>` (without colon), and added support for ManiaPlanet codes and `{primary}` / `{accent}` / `{text}` theme placeholders.
+- **Continuous `/ghost auto` mode & load confirmation:** `/ghost auto` persists auto-tracking per player, picks the fastest available ghost (comparing MX WR vs saved local replay by true recorded time), auto-loads on map change, and live-updates whenever a faster local replay is captured; added `POST /api/ghost/status` for chat load/failure/clear confirmations (including from the Openplanet overlay).
+- **`/prev` and `//prev` commands:** Any player can jukebox the previously played map with `/prev` (alias `/previous`), while admins can prepend it next with `//prev` (alias `//previous`).
+- **Openplanet submission assets:** Packaged `scripts/openplanet/invasion-replays.op`, `scripts/openplanet/description.md`, and the `960 × 540` `scripts/openplanet/main-image.png` banner for **Invasion Replays**.
+
+### Changed
+- **UI polish & feedback:** Made widget/window header titles crisp narrow-bold (`$o$n`), expanded the Active Vote widget (`92 × 27.5`) into separate caller/timer and tally rows, fixed `ActionButton` icon+label centering to eliminate overlaps, and added non-spammy chat confirmations across Vote, Admin Panel, Mod Lists, Admin Groups, Map Suggestions, and Openplanet Ghost overlay actions.
+- **Openplanet `Invasion Replays` (`Main.as`) polish:** Added `OnDestroyed()` / `OnDisabled()` ghost cleanup, duplicate ghost prevention, `ghost.Duration == 0` guard against validation-only replays, server-login match guard, and 3s default poll interval.
+
+### Fixed
+- **Preserve extended map time limit across controller restarts:** Stopped `server-runtime.ts` `stop()` from resetting `S_TimeLimit` mid-map and persisted `tempLimitRestore` in SQLite so active extensions survive controller redeploys and still restore the base limit once the map finishes or is skipped.
+- **`//rmx nodedi` Dedimania filtering:** Sent a browser `User-Agent` to `dedimania.net/tm2stats/`, fixed case-sensitive `UId=` parsing, and added direct per-map `UId` + `Login` checks so `//rmx nodedi` accurately excludes maps across a player's full Dedimania history.
+- **True local replay times:** Read `<times best="..."/>` directly from saved `SaveBestGhostsReplay` `.Replay.Gbx` headers so faster local runs always overwrite older slower replays and display accurate ghost times.
+
 ## [0.1.39] - 2026-12-10
 
 ### Added

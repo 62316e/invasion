@@ -68,6 +68,23 @@ export function withAlpha(hex: string, alphaHex: string): string {
   return `${normalized}${alpha}`;
 }
 
+function formatChatPrefix(raw: string, chat: Record<ThemeToken, string>): string {
+  const expanded = raw.replace(/\{([a-zA-Z]+)\}/g, (match, token: string) => {
+    return token in chat ? chat[token as ThemeToken] : match;
+  });
+  if (expanded.includes("$")) {
+    if (/\s(?:\$[0-9a-fA-F]{3}|\$[a-zA-Z])*$/.test(expanded)) {
+      return expanded;
+    }
+    return `${expanded} `;
+  }
+  const trimmed = expanded.trim();
+  if (!trimmed) {
+    return "";
+  }
+  return `${chat.primary}$o${trimmed}$z$s ${chat.text}`;
+}
+
 export function createThemeProvider(): ThemeProvider {
   const tokens = Object.keys(DEFAULT_THEME_COLORS) as ThemeToken[];
 
@@ -90,8 +107,10 @@ export function createThemeProvider(): ThemeProvider {
         chat[token] = hexToChatCode(finalHex);
       }
 
-      const customPrefix = typeof overrides?.prefix === "string" ? overrides.prefix : null;
-      const prefix = customPrefix ?? `${chat.primary}$oInvasion$z$s${chat.muted}: ${chat.text}`;
+      const prefix =
+        typeof overrides?.prefix === "string"
+          ? formatChatPrefix(overrides.prefix, chat)
+          : `${chat.primary}$o>$z$s ${chat.text}`;
 
       return { hex, chat, prefix };
     },

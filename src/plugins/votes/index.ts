@@ -67,10 +67,10 @@ export const votesPlugin = definePlugin({
     sdk.hud.registerDefaultLayout({
       widgetId: "active_vote",
       title: "Active Vote",
-      posX: -36,
+      posX: -46,
       posY: 74,
-      width: 72,
-      height: 18.5,
+      width: 92,
+      height: 27.5,
     });
 
     sdk.hud.registerWidget({
@@ -267,8 +267,9 @@ export const votesPlugin = definePlugin({
         await broadcast(`${t.chat.error}Vote failed: ${t.chat.text}${res.vote.label}.`);
         await sdk.hud.renderServer(server);
       } else {
-        await reply(
-          `Vote recorded (${t.chat.success}${res.vote.yesLogins.length} yes ${t.chat.muted}/ ${t.chat.error}${res.vote.noLogins.length} no${t.chat.text}).`
+        const badge = choice === "yes" ? `${t.chat.success}YES` : `${t.chat.error}NO`;
+        await broadcast(
+          `${sdk.formatPlayer(serverId, login)} voted ${badge} ${t.chat.muted}(${t.chat.success}${res.vote.yesLogins.length} yes ${t.chat.muted}/ ${t.chat.error}${res.vote.noLogins.length} no${t.chat.muted}).`
         );
         await sdk.hud.renderServer(server);
       }
@@ -318,6 +319,9 @@ export const votesPlugin = definePlugin({
         action: passed.kind === "skip" ? "skip" : passed.kind === "extend" ? "extend" : "restart",
       };
       pendingMetaByServer.delete(actionCtx.serverId);
+      await server.sendChat(
+        `Admin ${sdk.formatPlayer(actionCtx.serverId, actionCtx.login)} passed vote: ${t.chat.accent}${passed.label}.`
+      );
       await sdk.hud.renderServer(server);
       await executeVoteOutcome(server, meta, (msg) => server.sendChat(msg));
     });

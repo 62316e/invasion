@@ -20,7 +20,7 @@ export function parseDedimaniaStatsHtml(login: string, html: string): DedimaniaW
   const rankCellPattern = new RegExp(`<td\\b[^>]*class=["']?c["']?[^>]*>\\s*(\\d{1,3})\\s*<\\/td>`, "gi");
   const tdPattern = new RegExp(`<td\\b[^>]*>([\\s\\S]*?)<\\/td>`, "gi");
   const tagStripPattern = new RegExp(`<[^>]+>`, "g");
-  const uidPattern = new RegExp(`[?&]Uid=([A-Za-z0-9_-]{16,32})`, "g");
+  const uidPattern = new RegExp(`[?&]UId=([A-Za-z0-9_-]{16,32})`, "gi");
   const uidSet = new Set<string>();
   for (const m of html.matchAll(uidPattern)) {
     if (m[1]) uidSet.add(m[1]);
@@ -91,7 +91,10 @@ export function createDedimaniaWebStatsFetcher(options?: {
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const url = `${baseUrl}?do=stat&Login=${encodeURIComponent(key)}&Show=RECORDS`;
-      const res = await fetch(url, { signal: controller.signal });
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { "User-Agent": "Mozilla/5.0" },
+      });
       clearTimeout(timer);
       if (!res.ok) {
         return null;
@@ -100,6 +103,54 @@ export function createDedimaniaWebStatsFetcher(options?: {
       const parsed = parseDedimaniaStatsHtml(key, html);
       cache.set(key, { value: parsed, expiresAt: Date.now() + cacheTtlMs });
       return parsed;
+    } catch (error) {
+      clearTimeout(timer);
+      void error;
+      return null;
+    }
+  };
+}
+
+export function createDedimaniaMapRecordChecker(options?: {
+  readonly baseUrl?: string;
+  readonly timeoutMs?: number;
+  readonly cacheTtlMs?: number;
+}) {
+  const baseUrl = options?.baseUrl ?? "http://dedimania.net/tm2stats/";
+  const timeoutMs = options?.timeoutMs ?? 6000;
+  const cacheTtlMs = options?.cacheTtlMs ?? 300000;
+  const cache = new Map<string, { readonly hasRecord: boolean; readonly expiresAt: number }>();
+
+  return async (login: string, mapUid: string): Promise<boolean | null> => {
+    const cleanLogin = login.trim().toLowerCase();
+    const cleanUid = mapUid.trim();
+    if (!cleanLogin || !cleanUid) {
+      return null;
+    }
+    const key = `${cleanLogin}:${cleanUid}`;
+    const cached = cache.get(key);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.hasRecord;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const url = `${baseUrl}?do=stat&UId=${encodeURIComponent(cleanUid)}&Login=${encodeURIComponent(cleanLogin)}&Show=RECORDS`;
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { "User-Agent": "Mozilla/5.0" },
+      });
+      clearTimeout(timer);
+      if (!res.ok) {
+        return null;
+      }
+      const html = await res.text();
+      if (!html || html.length < 128) {
+        return null;
+      }
+      const hasRecord = /[?&]Show=RECORD(?=['"&])/i.test(html);
+      cache.set(key, { hasRecord, expiresAt: Date.now() + cacheTtlMs });
+      return hasRecord;
     } catch (error) {
       clearTimeout(timer);
       void error;

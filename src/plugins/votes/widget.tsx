@@ -63,8 +63,11 @@ main() {
 }
 
 export function renderActiveVoteWidget(view: ActiveVoteWidgetView): ManiaLinkNode {
-  const { width, height, theme, assetsBaseUrl } = view.placement;
-  const pad = 2.0;
+  const { theme, assetsBaseUrl } = view.placement;
+  const width = Math.max(88, view.placement.width);
+  const height = Math.max(27.5, view.placement.height);
+  const placement = { ...view.placement, width, height };
+  const pad = 2.6;
   const innerW = width - pad * 2;
   const headerHex =
     view.kind === "skip"
@@ -78,20 +81,22 @@ export function renderActiveVoteWidget(view: ActiveVoteWidgetView): ManiaLinkNod
   const totalVotes = Math.max(1, view.eligibleVoters);
   const yesRatio = Math.min(1, view.yesCount / totalVotes);
   const noRatio = Math.min(1 - yesRatio, view.noCount / totalVotes);
-  const yesBarW = view.yesCount > 0 ? Math.max(1.0, innerW * yesRatio) : 0;
-  const noBarW = view.noCount > 0 ? Math.max(1.0, innerW * noRatio) : 0;
+  const yesBarW = view.yesCount > 0 ? Math.max(1.2, innerW * yesRatio) : 0;
+  const noBarW = view.noCount > 0 ? Math.max(1.2, innerW * noRatio) : 0;
 
-  const gap = 1.6;
-  const adminW = view.canManage ? 13.5 : 0;
+  const gap = 2.0;
+  const adminW = view.canManage ? 15.5 : 0;
   const voteBtnArea = view.canManage ? innerW - adminW * 2 - gap * 2 : innerW;
   const voteBtnW = (voteBtnArea - gap) / 2;
+  const btnY = -20.2;
+  const btnH = 5.2;
 
   return (
-    <MovableFrame placement={view.placement} hasCustomScript>
+    <MovableFrame placement={placement} hasCustomScript>
       <RoundedCard width={width} height={height} theme={theme} assetsBaseUrl={assetsBaseUrl} glow={false}>
         <RoundedHeader
           width={width}
-          height={5.6}
+          height={6.2}
           title={`VOTE: ${view.label}`}
           titleColorHex={headerHex}
           icon="award"
@@ -99,19 +104,19 @@ export function renderActiveVoteWidget(view: ActiveVoteWidgetView): ManiaLinkNod
           assetsBaseUrl={assetsBaseUrl}
         />
         <label
-          pos={`${pad} -8.0`}
+          pos={`${pad} -10.2`}
           z-index={2}
-          size={`${innerW - 10} 3.2`}
+          size={`${innerW - 14} 3.6`}
           valign="center2"
           style={BRAND_UI.fontStyle}
-          text={`${theme.chat.muted}by ${theme.chat.text}${view.startedByName}$z$s  ${theme.chat.success}${view.yesCount} YES ${theme.chat.muted}/ ${theme.chat.error}${view.noCount} NO ${theme.chat.muted}(need ${view.requiredYes})`}
+          text={`${theme.chat.muted}Called by ${theme.chat.text}${view.startedByName}$z$s`}
           textsize={BRAND_UI.smallTextSize}
         />
         <label
           id="vote_timer"
-          pos={`${width - pad} -8.0`}
+          pos={`${width - pad} -10.2`}
           z-index={2}
-          size="9 3.2"
+          size="12 3.6"
           halign="right"
           valign="center2"
           style={BRAND_UI.fontStyle}
@@ -120,33 +125,42 @@ export function renderActiveVoteWidget(view: ActiveVoteWidgetView): ManiaLinkNod
           textsize={BRAND_UI.bodyTextSize}
           textemboss={1}
         />
+        <label
+          pos={`${pad} -13.8`}
+          z-index={2}
+          size={`${innerW} 3.6`}
+          valign="center2"
+          style={BRAND_UI.fontStyle}
+          text={`${theme.chat.success}${view.yesCount} YES  ${theme.chat.muted}/  ${theme.chat.error}${view.noCount} NO  ${theme.chat.muted}(need ${view.requiredYes})`}
+          textsize={BRAND_UI.smallTextSize}
+        />
         <quad
-          pos={`${pad} -10.4`}
+          pos={`${pad} -16.6`}
           z-index={1}
-          size={`${innerW} 1.4`}
+          size={`${innerW} 1.8`}
           bgcolor={`${theme.hex.muted}33`}
         />
         {yesBarW > 0 ? (
           <quad
-            pos={`${pad} -10.4`}
+            pos={`${pad} -16.6`}
             z-index={2}
-            size={`${yesBarW} 1.4`}
+            size={`${yesBarW} 1.8`}
             bgcolor={`${theme.hex.success}ee`}
           />
         ) : null}
         {noBarW > 0 ? (
           <quad
-            pos={`${pad + innerW - noBarW} -10.4`}
+            pos={`${pad + innerW - noBarW} -16.6`}
             z-index={2}
-            size={`${noBarW} 1.4`}
+            size={`${noBarW} 1.8`}
             bgcolor={`${theme.hex.error}ee`}
           />
         ) : null}
         <ActionButton
           posX={pad}
-          posY={-12.6}
+          posY={btnY}
           width={voteBtnW}
-          height={4.6}
+          height={btnH}
           label="YES (F1)"
           labelColorHex={view.playerChoice === "no" ? theme.hex.muted : theme.hex.success}
           icon={view.playerChoice === "yes" ? "thumbs-up-filled" : "thumbs-up"}
@@ -159,9 +173,9 @@ export function renderActiveVoteWidget(view: ActiveVoteWidgetView): ManiaLinkNod
         />
         <ActionButton
           posX={pad + voteBtnW + gap}
-          posY={-12.6}
+          posY={btnY}
           width={voteBtnW}
-          height={4.6}
+          height={btnH}
           label="NO (F2)"
           labelColorHex={view.playerChoice === "yes" ? theme.hex.muted : theme.hex.error}
           icon={view.playerChoice === "no" ? "thumbs-down-filled" : "thumbs-down"}
@@ -176,27 +190,27 @@ export function renderActiveVoteWidget(view: ActiveVoteWidgetView): ManiaLinkNod
           <>
             <ActionButton
               posX={pad + voteBtnArea + gap}
-              posY={-12.6}
+              posY={btnY}
               width={adminW}
-              height={4.6}
+              height={btnH}
               label="PASS"
               labelColorHex={theme.hex.success}
               theme={theme}
               assetsBaseUrl={assetsBaseUrl}
               action={view.passAction}
-              textSize={0.9}
+              textSize={0.95}
             />
             <ActionButton
               posX={pad + voteBtnArea + gap * 2 + adminW}
-              posY={-12.6}
+              posY={btnY}
               width={adminW}
-              height={4.6}
+              height={btnH}
               label="STOP"
               labelColorHex={theme.hex.error}
               theme={theme}
               assetsBaseUrl={assetsBaseUrl}
               action={view.cancelAction}
-              textSize={0.9}
+              textSize={0.95}
             />
           </>
         ) : null}

@@ -757,7 +757,8 @@ export const mapsPlugin = definePlugin({
       name: "rmx",
       aliases: ["mxrandom"],
       adminShortcut: true,
-      summary: "Add a random MX map for current env (/rmx [short|med|long] [nodedi] [new] [awards:N] [author:Name])",
+      summary: "Add a random ManiaExchange map for current environment",
+      usage: "//rmx [short|med|long] [nodedi] [new] [awards:N] [author:Name] [env:Name]",
       async execute(cmd) {
         const server = sdk.servers.get(cmd.serverId);
         if (!server) return;
@@ -813,7 +814,7 @@ export const mapsPlugin = definePlugin({
           maxLengthMs,
           author,
           minAwards,
-          count: noDedi || onlyNew ? 6 : 3,
+          count: noDedi || onlyNew ? 8 : 3,
         };
         const candidates = await maniaExchange.getRandomMaps(site, opts);
         if (candidates.length === 0) {
@@ -826,7 +827,7 @@ export const mapsPlugin = definePlugin({
         const dediSvc = sdk.services.get<DedimaniaService>("dedimania");
         const playerDediUids = noDedi && dediSvc?.getPlayerKnownUids ? await dediSvc.getPlayerKnownUids(cmd.login) : null;
 
-        const filtered = candidates.filter((m) => {
+        const preFiltered = candidates.filter((m) => {
           if (onlyNew) {
             if (poolUids.has(m.mapUid)) return false;
             if (localRecs?.hasAnyRecord?.(m.mapUid, cmd.login)) return false;
@@ -837,7 +838,20 @@ export const mapsPlugin = definePlugin({
           return true;
         });
 
-        const list = filtered.length > 0 ? filtered : [];
+        const list: typeof preFiltered = [];
+        for (const candidate of preFiltered) {
+          if (noDedi && dediSvc?.hasPlayerRecordOnMap) {
+            const hasRec = await dediSvc.hasPlayerRecordOnMap(cmd.login, candidate.mapUid);
+            if (hasRec === true) {
+              continue;
+            }
+          }
+          list.push(candidate);
+          if (list.length >= 2) {
+            break;
+          }
+        }
+
         if (list.length === 0) {
           await cmd.reply(`${t.chat.warning}No random MX map passed your nodedi/new filters. Try again.`);
           return;
@@ -1166,31 +1180,59 @@ export const mapsPlugin = definePlugin({
     });
 
     sdk.chat.register({
-      name: "previous",
+      name: "prev",
+      aliases: ["previous"],
       adminShortcut: true,
-      summary: "Queue the previously played map next",
+      summary: "Jukebox the previously played map (/prev queues normally, //prev puts it next for admins)",
       async execute(cmd) {
         const server = sdk.servers.get(cmd.serverId);
         if (!server) return;
         const t = sdk.getTheme(cmd.serverId);
-        if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.MAP_RESTART)) {
-          await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.MAP_RESTART}).`);
-          return;
-        }
         const currentUid = server.snapshot().currentMap?.uid;
         const prev = maps.getHistory(cmd.serverId, 5).find((h) => h.mapUid !== currentUid);
         if (!prev) {
           await cmd.reply(`${t.chat.warning}No previous map found in history.`);
           return;
         }
-        maps.prependJukebox(cmd.serverId, {
+        const trimmedRaw = cmd.rawText.trim().toLowerCase();
+        const isAdminInvocation = trimmedRaw.startsWith("//") || trimmedRaw.startsWith("/admin ");
+        if (isAdminInvocation) {
+          if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.MAP_RESTART)) {
+            await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.MAP_RESTART}).`);
+            return;
+          }
+          maps.prependJukebox(cmd.serverId, {
+            mapUid: prev.mapUid,
+            fileName: prev.fileName,
+            mapName: prev.mapName,
+            requestedBy: cmd.login,
+          });
+          await cmd.broadcast(
+            `Admin ${sdk.formatPlayer(cmd.serverId, cmd.login)} queued previous map ${sdk.formatMap(prev.mapName, t.chat.text)} next.`
+          );
+          await sdk.hud.renderServer(server);
+          return;
+        }
+
+        const quota = canEnqueueForPlayer(cmd.serverId, cmd.login);
+        if (!quota.ok) {
+          await cmd.reply(
+            `${t.chat.warning}You already have ${quota.limit} map(s) in the jukebox. Use ${t.chat.accent}/drop${t.chat.warning} first.`
+          );
+          return;
+        }
+        const queued = maps.enqueueJukebox(cmd.serverId, {
           mapUid: prev.mapUid,
           fileName: prev.fileName,
           mapName: prev.mapName,
           requestedBy: cmd.login,
         });
+        if (!queued) {
+          await cmd.reply(`${t.chat.muted}Previous map ${sdk.formatMap(prev.mapName, t.chat.muted)} is already in the jukebox.`);
+          return;
+        }
         await cmd.broadcast(
-          `Admin ${sdk.formatPlayer(cmd.serverId, cmd.login)} queued previous map ${sdk.formatMap(prev.mapName, t.chat.text)} next.`
+          `${sdk.formatPlayer(cmd.serverId, cmd.login)} jukeboxed previous map ${sdk.formatMap(prev.mapName, t.chat.text)}.`
         );
         await sdk.hud.renderServer(server);
       },

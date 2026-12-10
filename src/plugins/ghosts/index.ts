@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readSync, closeSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   definePlugin,
@@ -19,10 +19,12 @@ export interface GhostReplayTarget {
 
 export interface PlayerGhostRequest {
   readonly seq: number;
+  readonly reqKey: string;
   readonly mapUid: string;
   readonly mode: "off" | "mx" | "local";
   readonly url: string | null;
   readonly label: string | null;
+  readonly timeMs: number | null;
   readonly updatedAt: number;
 }
 
@@ -32,10 +34,40 @@ export interface GhostService {
   getPlayerRequest(serverId: string, login: string): PlayerGhostRequest | null;
 }
 
-const MAX_REPLAY_BYTES = 512 * 1024;
+const MAX_REPLAY_BYTES = 2 * 1024 * 1024;
 
 function sanitizeSegment(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 64);
+}
+
+function readReplayBestTimeMs(filePath: string): number | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(filePath, "r");
+    const buf = Buffer.alloc(4096);
+    const bytesRead = readSync(fd, buf, 0, buf.length, 0);
+    if (bytesRead <= 0) {
+      return null;
+    }
+    const head = buf.subarray(0, bytesRead).toString("latin1");
+    const match = /<times\b[^>]*\bbest="(\d+)"/i.exec(head);
+    if (!match?.[1]) {
+      return null;
+    }
+    const parsed = Number.parseInt(match[1], 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch (error) {
+    void error;
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch (closeError) {
+        void closeError;
+      }
+    }
+  }
 }
 
 export const ghostsPlugin = definePlugin({
@@ -43,10 +75,23 @@ export const ghostsPlugin = definePlugin({
   setup(sdk) {
     const savedBestByMapLogin = new Map<string, number>();
     const activeRequestByServerLogin = new Map<string, PlayerGhostRequest>();
+    const reportedReqKeyByServerLogin = new Map<string, string>();
     const mxWrCacheByMap = new Map<string, GhostReplayTarget | null>();
     let requestSeq = 0;
 
     const reqKey = (serverId: string, login: string): string => `${serverId}:${login.toLowerCase()}`;
+
+    const isAutoEnabled = (serverId: string, login: string): boolean =>
+      sdk.settings.get<boolean>(serverId, "ghosts", `auto:${login.toLowerCase()}`, false);
+
+    const setAutoEnabled = (serverId: string, login: string, enabled: boolean): void => {
+      const settingKey = `auto:${login.toLowerCase()}`;
+      if (enabled) {
+        sdk.settings.set(serverId, "ghosts", settingKey, true);
+      } else {
+        sdk.settings.remove(serverId, "ghosts", settingKey);
+      }
+    };
 
     const setPlayerRequest = (
       serverId: string,
@@ -54,15 +99,20 @@ export const ghostsPlugin = definePlugin({
       mapUid: string,
       mode: PlayerGhostRequest["mode"],
       url: string | null,
-      label: string | null
+      label: string | null,
+      timeMs: number | null = null
     ): PlayerGhostRequest => {
+      const seq = ++requestSeq;
+      const updatedAt = Date.now();
       const next: PlayerGhostRequest = {
-        seq: ++requestSeq,
+        seq,
+        reqKey: `${seq}:${updatedAt}`,
         mapUid,
         mode,
         url,
         label,
-        updatedAt: Date.now(),
+        timeMs,
+        updatedAt,
       };
       activeRequestByServerLogin.set(reqKey(serverId, login), next);
       return next;
@@ -88,7 +138,14 @@ export const ghostsPlugin = definePlugin({
       }
       const safeUid = sanitizeSegment(mapUid);
       const safeLogin = sanitizeSegment(login);
-      return `${baseUrl}/${encodeURIComponent(safeUid)}/${encodeURIComponent(safeLogin)}.Replay.Gbx`;
+      let ver = 0;
+      try {
+        ver = Math.floor(statSync(file).mtimeMs);
+      } catch (error) {
+        sdk.logger.debug("Replay stat failed", { file, error: String(error) });
+      }
+      const suffix = ver > 0 ? `?v=${ver}` : "";
+      return `${baseUrl}/${encodeURIComponent(safeUid)}/${encodeURIComponent(safeLogin)}.Replay.Gbx${suffix}`;
     };
 
     const service: GhostService = {
@@ -155,17 +212,35 @@ export const ghostsPlugin = definePlugin({
       for (const rec of recs) {
         const url = getSavedReplayUrl(server.id, map.uid, rec.playerLogin);
         if (!url) continue;
+        const filePath = replayFilePath(map.uid, rec.playerLogin);
+        const replayTimeMs = (filePath ? readReplayBestTimeMs(filePath) : null) ?? rec.score;
         const nick = sdk.players.getByLogin(rec.playerLogin)?.nickname ?? rec.playerLogin;
         out.push({
           url,
-          label: `Local #${rec.rank} ${sdk.chat.stripFormatting(nick)} (${formatRaceTime(rec.score)})`,
+          label: `Local #${rec.rank} ${sdk.chat.stripFormatting(nick)} (${formatRaceTime(replayTimeMs)})`,
           login: rec.playerLogin,
-          timeMs: rec.score,
+          timeMs: replayTimeMs,
           rank: rec.rank,
         });
         if (out.length >= limit) break;
       }
+      out.sort((a, b) => a.timeMs - b.timeMs);
       return out;
+    };
+
+    const pickBestTarget = (
+      mxWr: GhostReplayTarget | null,
+      local1: GhostReplayTarget | null
+    ): { readonly mode: "mx" | "local"; readonly target: GhostReplayTarget } | null => {
+      if (mxWr && local1) {
+        if (local1.timeMs > 0 && (mxWr.timeMs <= 0 || local1.timeMs <= mxWr.timeMs)) {
+          return { mode: "local", target: local1 };
+        }
+        return { mode: "mx", target: mxWr };
+      }
+      if (mxWr) return { mode: "mx", target: mxWr };
+      if (local1) return { mode: "local", target: local1 };
+      return null;
     };
 
     const pickServerForApi = (serverHint: string | null, loginHint: string | null): ServerHandle | null => {
@@ -190,6 +265,80 @@ export const ghostsPlugin = definePlugin({
     };
 
     sdk.registerHttpRoute("/api/ghost", async (req, url) => {
+      if (url.pathname === "/api/ghost/status") {
+        if (req.method !== "POST") {
+          return new Response("Method Not Allowed", { status: 405 });
+        }
+        let body: Record<string, unknown>;
+        try {
+          const parsed = (await req.json()) as unknown;
+          if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+            return Response.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
+          }
+          body = parsed as Record<string, unknown>;
+        } catch (error) {
+          sdk.logger.debug("Invalid /api/ghost/status JSON", { error: String(error) });
+          return Response.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
+        }
+        const login = typeof body.login === "string" ? body.login.trim() : "";
+        const serverHint = typeof body.server === "string" ? body.server.trim() : null;
+        const reportedKey = typeof body.reqKey === "string" ? body.reqKey.trim() : "";
+        const ok = body.ok === true;
+        const message = typeof body.message === "string" ? body.message.trim().slice(0, 180) : "";
+        const label = typeof body.label === "string" ? body.label.trim().slice(0, 120) : "";
+        if (!login || !reportedKey) {
+          return Response.json({ ok: false, error: "Missing login or reqKey" }, { status: 400 });
+        }
+        const server = pickServerForApi(serverHint, login);
+        if (!server) {
+          return Response.json({ ok: false, error: "No server available" }, { status: 404 });
+        }
+        const key = reqKey(server.id, login);
+        const isOverlayEvent = reportedKey === "overlay" || reportedKey === "clear";
+        if (isOverlayEvent) {
+          const isOnline = sdk.players.getOnlinePlayer(server.id, login) !== null;
+          if (!isOnline) {
+            return Response.json({ ok: false, error: "Player not online" }, { status: 403 });
+          }
+          const t = sdk.getTheme(server.id);
+          if (reportedKey === "clear") {
+            await server.sendChatToLogin(login, `${t.chat.info}Ghost cleared.`);
+          } else if (ok) {
+            await server.sendChatToLogin(
+              login,
+              `${t.chat.success}Ghost loaded: ${t.chat.accent}${label || "ghost"}${t.chat.text} ${t.chat.muted}(respawn to race it)`
+            );
+          } else {
+            await server.sendChatToLogin(
+              login,
+              `${t.chat.error}Ghost failed to load (${label || "ghost"}): ${t.chat.text}${message || "unknown error"}`
+            );
+          }
+          return Response.json({ ok: true });
+        }
+        const active = activeRequestByServerLogin.get(key);
+        if (!active || active.reqKey !== reportedKey) {
+          return Response.json({ ok: false, error: "Unknown or stale request" }, { status: 409 });
+        }
+        if (reportedReqKeyByServerLogin.get(key) === reportedKey) {
+          return Response.json({ ok: true, duplicate: true });
+        }
+        reportedReqKeyByServerLogin.set(key, reportedKey);
+        const t = sdk.getTheme(server.id);
+        const displayLabel = label || active.label || "ghost";
+        if (ok) {
+          await server.sendChatToLogin(
+            login,
+            `${t.chat.success}Ghost loaded: ${t.chat.accent}${displayLabel}${t.chat.text} ${t.chat.muted}(respawn to race it)`
+          );
+        } else {
+          await server.sendChatToLogin(
+            login,
+            `${t.chat.error}Ghost failed to load (${displayLabel}): ${t.chat.text}${message || "unknown error"}`
+          );
+        }
+        return Response.json({ ok: true });
+      }
       if (req.method !== "GET") {
         return new Response("Method Not Allowed", { status: 405 });
       }
@@ -206,6 +355,8 @@ export const ghostsPlugin = definePlugin({
       const map = snap.currentMap;
       const mxWr = await resolveMxWrTarget(server);
       const locals = resolveLocalTargets(server, 10);
+      const local1 = locals[0] ?? null;
+      const best = pickBestTarget(mxWr, local1);
       const storedReq = login ? activeRequestByServerLogin.get(reqKey(server.id, login)) ?? null : null;
       const activeRequest = storedReq && map && storedReq.mapUid === map.uid ? storedReq : null;
       return Response.json({
@@ -217,8 +368,9 @@ export const ghostsPlugin = definePlugin({
         environment: map?.environment ?? null,
         request: activeRequest,
         available: {
+          best: best?.target ?? null,
           mxWr,
-          local1: locals[0] ?? null,
+          local1,
           locals,
         },
       });
@@ -228,13 +380,75 @@ export const ghostsPlugin = definePlugin({
       server: ServerHandle,
       login: string,
       url: string,
-      label: string
+      label: string,
+      heading = "Loading ghost"
     ): Promise<void> => {
       const t = sdk.getTheme(server.id);
       await server.sendChatToLogin(
         login,
-        `${t.chat.success}Loading ghost ${t.chat.accent}${label}${t.chat.text} ${t.chat.muted}(requires Openplanet, or $l[${url}]download .Replay.Gbx$l)`
+        `${t.chat.success}${heading} ${t.chat.accent}${label}${t.chat.text} ${t.chat.muted}(requires Openplanet, or $l[${url}]download .Replay.Gbx$l)`
       );
+    };
+
+    const syncAutoGhostForPlayer = async (
+      server: ServerHandle,
+      login: string,
+      options: { readonly announceIfNone: boolean; readonly heading: string }
+    ): Promise<void> => {
+      const map = server.snapshot().currentMap;
+      if (!map) return;
+      const t = sdk.getTheme(server.id);
+      const mxWr = await resolveMxWrTarget(server);
+      const local1 = resolveLocalTargets(server, 1)[0] ?? null;
+      const best = pickBestTarget(mxWr, local1);
+      if (!best) {
+        if (options.announceIfNone) {
+          await server.sendChatToLogin(
+            login,
+            `${t.chat.success}Auto-ghost enabled ${t.chat.muted}(waiting for a record on this map — will auto-load new fastest runs).`
+          );
+        }
+        return;
+      }
+      const playerKey = reqKey(server.id, login);
+      const currentReq = activeRequestByServerLogin.get(playerKey);
+      if (
+        currentReq &&
+        currentReq.mapUid === map.uid &&
+        currentReq.url === best.target.url &&
+        currentReq.timeMs === best.target.timeMs
+      ) {
+        if (options.announceIfNone) {
+          const alreadyConfirmed = reportedReqKeyByServerLogin.get(playerKey) === currentReq.reqKey;
+          await server.sendChatToLogin(
+            login,
+            alreadyConfirmed
+              ? `${t.chat.info}Auto-ghost is active — already tracking ${t.chat.accent}${best.target.label} ${t.chat.muted}(use /ghost off to disable).`
+              : `${t.chat.info}Auto-ghost is active — ${t.chat.accent}${best.target.label}${t.chat.info} is already queued.`
+          );
+        }
+        return;
+      }
+      setPlayerRequest(server.id, login, map.uid, best.mode, best.target.url, best.target.label, best.target.timeMs);
+      await sendReplayLink(server, login, best.target.url, best.target.label, options.heading);
+    };
+
+    const syncAutoGhostsForServer = async (server: ServerHandle, heading: string): Promise<void> => {
+      const online = sdk.players.getOnline(server.id);
+      for (const player of online) {
+        if (!isAutoEnabled(server.id, player.login)) {
+          continue;
+        }
+        try {
+          await syncAutoGhostForPlayer(server, player.login, { announceIfNone: false, heading });
+        } catch (error) {
+          sdk.logger.debug("Auto-ghost sync skipped", {
+            serverId: server.id,
+            login: player.login,
+            error: String(error),
+          });
+        }
+      }
     };
 
     const resolveReplay = async (
@@ -252,18 +466,54 @@ export const ghostsPlugin = definePlugin({
       }
 
       if (mode === "off") {
-        setPlayerRequest(server.id, login, map.uid, "off", null, null);
-        await server.sendChatToLogin(login, `${t.chat.info}Ghost cleared.`);
+        const wasAuto = isAutoEnabled(server.id, login);
+        setAutoEnabled(server.id, login, false);
+        setPlayerRequest(server.id, login, map.uid, "off", null, null, null);
+        await server.sendChatToLogin(
+          login,
+          wasAuto ? `${t.chat.info}Auto-ghost disabled and ghost cleared.` : `${t.chat.info}Ghost cleared.`
+        );
         return;
       }
 
+      if (mode === "auto") {
+        setAutoEnabled(server.id, login, true);
+        await syncAutoGhostForPlayer(server, login, {
+          announceIfNone: true,
+          heading: "Auto-ghost enabled — loading",
+        });
+        return;
+      }
+
+      setAutoEnabled(server.id, login, false);
       const localRecords = sdk.services.get<LocalRecordStore>("local-records");
+      const playerKey = reqKey(server.id, login);
+      const currentReq = activeRequestByServerLogin.get(playerKey);
+
+      const queueOrNotifyLoaded = async (
+        reqMode: "mx" | "local",
+        url: string,
+        label: string,
+        timeMs: number
+      ): Promise<void> => {
+        if (currentReq && currentReq.mapUid === map.uid && currentReq.url === url && currentReq.timeMs === timeMs) {
+          const alreadyConfirmed = reportedReqKeyByServerLogin.get(playerKey) === currentReq.reqKey;
+          await server.sendChatToLogin(
+            login,
+            alreadyConfirmed
+              ? `${t.chat.info}Ghost ${t.chat.accent}${label}${t.chat.info} is already loaded ${t.chat.muted}(use /ghost off to clear).`
+              : `${t.chat.info}Ghost ${t.chat.accent}${label}${t.chat.info} is already queued for loading.`
+          );
+          return;
+        }
+        setPlayerRequest(server.id, login, map.uid, reqMode, url, label, timeMs);
+        await sendReplayLink(server, login, url, label);
+      };
 
       const tryMx = async (): Promise<boolean> => {
         const mxTarget = await resolveMxWrTarget(server);
         if (!mxTarget) return false;
-        setPlayerRequest(server.id, login, map.uid, "mx", mxTarget.url, mxTarget.label);
-        await sendReplayLink(server, login, mxTarget.url, mxTarget.label);
+        await queueOrNotifyLoaded("mx", mxTarget.url, mxTarget.label, mxTarget.timeMs);
         return true;
       };
 
@@ -284,10 +534,11 @@ export const ghostsPlugin = definePlugin({
         if (!chosen) return false;
         const url = getSavedReplayUrl(server.id, map.uid, chosen.playerLogin);
         if (!url) return false;
+        const filePath = replayFilePath(map.uid, chosen.playerLogin);
+        const replayTimeMs = (filePath ? readReplayBestTimeMs(filePath) : null) ?? chosen.score;
         const nick = sdk.players.getByLogin(chosen.playerLogin)?.nickname ?? chosen.playerLogin;
-        const label = `Local #${chosen.rank} ${sdk.chat.stripFormatting(nick)} (${formatRaceTime(chosen.score)})`;
-        setPlayerRequest(server.id, login, map.uid, "local", url, label);
-        await sendReplayLink(server, login, url, label);
+        const label = `Local #${chosen.rank} ${sdk.chat.stripFormatting(nick)} (${formatRaceTime(replayTimeMs)})`;
+        await queueOrNotifyLoaded("local", url, label, replayTimeMs);
         return true;
       };
 
@@ -297,19 +548,12 @@ export const ghostsPlugin = definePlugin({
         }
         return;
       }
-      if (mode === "local") {
-        if (!(await tryLocal(targetArg))) {
-          await server.sendChatToLogin(
-            login,
-            `${t.chat.warning}No saved local replay for that record yet (drive a finish to capture it).`
-          );
-        }
-        return;
+      if (!(await tryLocal(targetArg))) {
+        await server.sendChatToLogin(
+          login,
+          `${t.chat.warning}No saved local replay for that record yet (drive a finish to capture it).`
+        );
       }
-
-      if (await tryMx()) return;
-      if (await tryLocal()) return;
-      await server.sendChatToLogin(login, `${t.chat.warning}No downloadable replay available for this map yet.`);
     };
 
     sdk.events.on("mapBegin", ({ server }) => {
@@ -319,6 +563,26 @@ export const ghostsPlugin = definePlugin({
           activeRequestByServerLogin.delete(key);
         }
       }
+      for (const key of reportedReqKeyByServerLogin.keys()) {
+        if (key.startsWith(prefix)) {
+          reportedReqKeyByServerLogin.delete(key);
+        }
+      }
+      void syncAutoGhostsForServer(server, "Auto-ghost loading").catch((error) => {
+        sdk.logger.debug("Auto-ghost mapBegin sync failed", { serverId: server.id, error: String(error) });
+      });
+    });
+
+    sdk.events.on("playerConnect", ({ server, login }) => {
+      if (!isAutoEnabled(server.id, login)) {
+        return;
+      }
+      void syncAutoGhostForPlayer(server, login, {
+        announceIfNone: false,
+        heading: "Auto-ghost loading",
+      }).catch((error) => {
+        sdk.logger.debug("Auto-ghost connect sync failed", { serverId: server.id, login, error: String(error) });
+      });
     });
 
     sdk.events.on("finish", async ({ server, login, timeMs, map }) => {
@@ -326,12 +590,13 @@ export const ghostsPlugin = definePlugin({
         return;
       }
       const key = `${map.uid}:${login}`;
-      const prevBest = savedBestByMapLogin.get(key);
-      if (prevBest !== undefined && timeMs >= prevBest) {
-        return;
-      }
       const targetPath = replayFilePath(map.uid, login);
       if (!targetPath) {
+        return;
+      }
+      const hasFile = existsSync(targetPath);
+      const prevBest = savedBestByMapLogin.get(key) ?? (hasFile ? readReplayBestTimeMs(targetPath) : null);
+      if (hasFile && prevBest !== null && timeMs >= prevBest) {
         return;
       }
       try {
@@ -343,6 +608,7 @@ export const ghostsPlugin = definePlugin({
         mkdirSync(dirPath, { recursive: true });
         writeFileSync(targetPath, bytes);
         savedBestByMapLogin.set(key, timeMs);
+        await syncAutoGhostsForServer(server, "Auto-ghost updated to");
       } catch (error) {
         sdk.logger.debug("Best ghost replay save skipped", {
           serverId: server.id,
@@ -356,7 +622,8 @@ export const ghostsPlugin = definePlugin({
     sdk.chat.register({
       name: "ghost",
       aliases: ["gh"],
-      summary: "Load or download ghost replay (/ghost [mx|local [rank]|off])",
+      summary: "Auto-track fastest ghost (MX WR / Local #1, updates live on new records) or load a specific target",
+      usage: "/ghost [auto|mx|local [rank|login]|off]",
       async execute(cmd) {
         const server = sdk.servers.get(cmd.serverId);
         if (!server) return;
@@ -373,7 +640,12 @@ export const ghostsPlugin = definePlugin({
           await resolveReplay(server, cmd.login, "local", cmd.args[1]);
           return;
         }
-        await resolveReplay(server, cmd.login, "auto");
+        if (sub === "auto" || sub === "best") {
+          await resolveReplay(server, cmd.login, "auto");
+          return;
+        }
+        const t = sdk.getTheme(cmd.serverId);
+        await cmd.reply(`${t.chat.warning}Unknown ghost mode "${cmd.args[0]}". Usage: ${t.chat.info}/ghost [auto|mx|local [rank|login]|off]`);
       },
     });
   },

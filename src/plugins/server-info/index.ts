@@ -1,12 +1,100 @@
-import { definePlugin, formatClockNow, formatPlaytime, type MapStore } from "../../sdk/index.ts";
+import type { CommandHelpInfo } from "../../contracts/index.ts";
+import { definePlugin, formatClockNow, formatPlaytime, type MapStore, type ServerHandle } from "../../sdk/index.ts";
+import { renderHelpWindow, type HelpFilterTab } from "./help-window.tsx";
 import { renderServerInfoWidget } from "./widget.tsx";
 
+export { renderHelpWindow } from "./help-window.tsx";
 export { renderServerInfoWidget } from "./widget.tsx";
+
+const HELP_PAGE_SIZE = 11;
 
 export const serverInfoPlugin = definePlugin({
   name: "server-info",
   setup(sdk) {
     const lastPmFrom = new Map<string, string>();
+    const helpViewState = new Map<string, { tab: HelpFilterTab; page: number }>();
+
+    const formatHelpReply = (serverId: string, help: CommandHelpInfo): string => {
+      const t = sdk.getTheme(serverId);
+      const color = help.isAdmin ? t.chat.warning : t.chat.accent;
+      const aliases = help.aliases.length > 0 ? ` ${t.chat.muted}(aliases: ${help.aliases.join(", ")})` : "";
+      const params = help.usage
+        ? `${t.chat.muted}| Usage: ${t.chat.info}${help.usage}`
+        : `${t.chat.muted}| No parameters.`;
+      return `${color}${help.displayName}${aliases} ${t.chat.muted}— ${t.chat.text}${help.summary} ${params}`;
+    };
+
+    sdk.chat.setHelpHandler(async (help, ctx) => {
+      await ctx.reply(formatHelpReply(ctx.serverId, help));
+    });
+
+    const openHelpWindow = async (
+      server: ServerHandle,
+      login: string,
+      tab?: HelpFilterTab,
+      page?: number
+    ): Promise<void> => {
+      const stateKey = `${server.id}:${login}`;
+      const prev = helpViewState.get(stateKey);
+      const activeTab: HelpFilterTab = tab ?? prev?.tab ?? "all";
+      const requestedPage = page ?? prev?.page ?? 1;
+      const all = sdk.chat.listHelp();
+      const filtered =
+        activeTab === "player"
+          ? all.filter((item) => !item.isAdmin)
+          : activeTab === "admin"
+            ? all.filter((item) => item.isAdmin)
+            : [...all];
+      filtered.sort((a, b) => {
+        if (a.isAdmin !== b.isAdmin) {
+          return a.isAdmin ? 1 : -1;
+        }
+        return a.name.localeCompare(b.name);
+      });
+      const totalPages = Math.max(1, Math.ceil(filtered.length / HELP_PAGE_SIZE));
+      const currentPage = Math.max(1, Math.min(totalPages, requestedPage));
+      helpViewState.set(stateKey, { tab: activeTab, page: currentPage });
+      const start = (currentPage - 1) * HELP_PAGE_SIZE;
+
+      const node = renderHelpWindow({
+        title: `COMMANDS HELP (${filtered.length})`,
+        theme: sdk.getTheme(server.id),
+        assetsBaseUrl: sdk.hud.getAssetsBaseUrl(),
+        rows: filtered.slice(start, start + HELP_PAGE_SIZE),
+        activeTab,
+        page: currentPage,
+        totalPages,
+        closeAction: "inv:win:close",
+        tabActionPrefix: "inv:help:tab:",
+        prevAction: currentPage > 1 ? `inv:help:page:${currentPage - 1}` : undefined,
+        nextAction: currentPage < totalPages ? `inv:help:page:${currentPage + 1}` : undefined,
+      });
+
+      await sdk.hud.openWindow(server, login, "HelpWindow", node);
+    };
+
+    sdk.manialink.registerActionPrefix("inv:help:tab:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server) return;
+      const rawTab = actionCtx.action.slice("inv:help:tab:".length);
+      const nextTab: HelpFilterTab = rawTab === "player" || rawTab === "admin" ? rawTab : "all";
+      const prev = helpViewState.get(`${server.id}:${actionCtx.login}`);
+      if (prev && prev.tab === nextTab && prev.page === 1) {
+        return;
+      }
+      await openHelpWindow(server, actionCtx.login, nextTab, 1);
+    });
+
+    sdk.manialink.registerActionPrefix("inv:help:page:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server) return;
+      const page = Number.parseInt(actionCtx.action.slice("inv:help:page:".length), 10) || 1;
+      const prev = helpViewState.get(`${server.id}:${actionCtx.login}`);
+      if (prev && prev.page === page) {
+        return;
+      }
+      await openHelpWindow(server, actionCtx.login, prev?.tab ?? "all", page);
+    });
     sdk.hud.registerDefaultLayout({
       widgetId: "server_info",
       title: "Server Info",
@@ -48,14 +136,25 @@ export const serverInfoPlugin = definePlugin({
     sdk.chat.register({
       name: "help",
       aliases: ["commands"],
-      summary: "List available chat commands",
+      summary: "Open commands help window or show usage for a specific command",
+      usage: "/help [command]",
       async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        if (!server) return;
         const t = sdk.getTheme(cmd.serverId);
-        const names = sdk.chat
-          .list()
-          .map((c) => `${t.chat.accent}/${c.name}`)
-          .join(`${t.chat.muted}, `);
-        await cmd.reply(`Commands: ${names}`);
+        if (cmd.args.length > 0) {
+          const query = cmd.args.join(" ").trim();
+          const found = sdk.chat.lookupHelp(query);
+          if (!found) {
+            await cmd.reply(
+              `${t.chat.warning}Unknown command "${query}". ${t.chat.muted}Type /help to browse all commands.`
+            );
+            return;
+          }
+          await cmd.reply(formatHelpReply(cmd.serverId, found));
+          return;
+        }
+        await openHelpWindow(server, cmd.login, "all", 1);
       },
     });
 

@@ -24,6 +24,8 @@ export interface MxWorldRecord {
   readonly mapId: number;
   readonly timeMs: number;
   readonly holder: string;
+  readonly replayId?: number;
+  readonly replayUrl?: string;
 }
 
 export interface MxRandomOptions {

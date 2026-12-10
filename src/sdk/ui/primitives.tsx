@@ -30,6 +30,7 @@ export const BRAND_UI = {
   smallTextSize: 0.92,
   buttonTextSize: 1.0,
   panelCornerRadius: 2.0,
+  glowSize: 34,
   cardOpacity: 0.48,
   windowOpacity: 0.58,
   headerOpacity: 0.56,
@@ -122,7 +123,7 @@ export function RoundedCard(props: {
   const clipInset = Math.min(1.6, r * 0.5);
   const clipW = Math.max(2, width - clipInset * 2);
   const clipH = Math.max(2, height - clipInset * 2);
-  const glowSize = Math.max(22, Math.min(58, Math.min(width, height) * 1.15));
+  const glowSize = BRAND_UI.glowSize;
 
   const glowLayer =
     glow && assetsBaseUrl ? (
@@ -132,6 +133,8 @@ export function RoundedCard(props: {
         size={`${clipW} ${clipH}`}
         z-index={1}
         clip={1}
+        clipsizen={`${clipW.toFixed(2)} ${clipH.toFixed(2)}`}
+        clipposn={`${(clipW / 2).toFixed(2)} ${(-clipH / 2).toFixed(2)}`}
       >
         <quad
           id="inv_glow"

@@ -49,6 +49,7 @@ export type {
   PluginEventHandler,
   PluginEventMap,
   PluginEventName,
+  PluginHttpHandler,
   PluginSdk,
   SdkHudApi,
   SdkPlugin,

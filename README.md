@@ -13,7 +13,7 @@ Invasion solves this from day one:
 - **True Plugin SDK:** Every feature is a self-contained folder under `src/plugins/`. Third-party plugins drop in via `servers.json` using the exact same SDK and Brand UI kit.
 - **Modern Brand UI:** Dark rounded cards, Lucide single-color PNG icons (with automatic built-in ManiaPlanet fallback), client-side `AnimMgr` animations, per-player drag-and-save widget positions in SQLite, TAB scorestable panels, and a deterministic `MatchStateMachine` (`disconnected` ⇄ `race` ⇄ `podium`).
 
-## Built-in Plugins (16)
+## Built-in Plugins (17)
 
 | Plugin | Features & Commands |
 | --- | --- |
@@ -32,7 +32,8 @@ Invasion solves this from day one:
 | `chatlog` | Persistent SQLite chat history (500/server) + `/chatlog` window |
 | `idle-kick` | Configurable AFK auto-spec / auto-kick (`/idle spec\|kick\|off\|status`) |
 | `map-suggestion` | Player MX map wishes queue (`/wish <mxId>`, `/wishes`) with 1-click admin approve/drop |
-| `admin` | `//` shorthand + RBAC admin groups (`//group`), moderation (`//kick\|ban\|unban\|black\|unblack\|guest\|unguest\|warn\|mute\|unmute\|spec\|play\|getbanlist\|getblacklist\|getguestlist\|getignorelist\|cleanbanlist\|cleanblacklist`), server & mode control (`//skip\|res\|rskip\|rres\|extend\|endround\|endwu\|pause\|resume\|ta\|rounds\|laps\|cup\|team\|mode\|script\|name\|comment\|password\|specpassword\|maxplayers\|maxspectators\|chattime\|planets\|pay\|delrec\|channel`), Autotime, Join/Leave, InfoMessages, `/hud`, `/theme` |
+| `ghosts` | Auto-saves best local `.Replay.Gbx` runs, serves `/replays/*` and `/api/ghost` for Openplanet MP4 live ghosts, `/ghost` (`/gh`) `[mx\|dedi\|local [rank]\|off]` |
+| `admin` | `//` shorthand + RBAC admin groups (`//group`), moderation (`//kick\|ban\|unban\|black\|unblack\|guest\|unguest\|warn\|mute\|unmute\|spec\|play\|getbanlist\|getblacklist\|getguestlist\|getignorelist\|cleanbanlist\|cleanblacklist`), server & mode control (`//skip\|res\|rskip\|rres\|ext [±min\|set\|reset]\|timelimit\|endround\|endwu\|pause\|resume\|ta\|rounds\|laps\|cup\|team\|mode [reload]\|script\|name\|comment\|password\|specpassword\|maxplayers\|maxspectators\|chattime\|planets\|pay\|delrec\|channel`), Autotime, Join/Leave, InfoMessages, `/hud`, `/theme` |
 
 ## Quickstart
 
@@ -98,8 +99,9 @@ bun run typecheck  # Strict TypeScript check
 
 ## Architecture & Docs
 
-- [PLUGIN_SDK.md](./PLUGIN_SDK.md) — Writing and installing 3rd-party plugins
-- [BRAND.md](./BRAND.md) — Visual design system and ManiaLink v3 conventions
+- [docs/plugin-sdk.md](./docs/plugin-sdk.md) — Writing and installing 3rd-party plugins
+- [docs/brand.md](./docs/brand.md) — Visual design system and ManiaLink v3 conventions
+- [docs/openplanet-ghosts.md](./docs/openplanet-ghosts.md) — Live on-track ghosts via Openplanet for ManiaPlanet 4
 - **Strict Boundaries:** `src/contracts/` (pure core types) → `src/modules/` (isolated core infrastructure) → `src/sdk/` (public SDK + Brand UI kit) → `src/plugins/<name>/` (self-contained plugins). Enforced automatically by `tests/architecture.test.ts`.
 
 ## License

@@ -7,9 +7,11 @@ export interface StartStatusHttpOptions {
   readonly host?: string;
   readonly port?: number;
   readonly assetsDir?: string;
+  readonly replaysDir?: string;
   readonly shutdownToken?: string;
   readonly getSnapshot: () => StatusSnapshot;
   readonly onShutdown?: () => Promise<void> | void;
+  readonly onRequest?: (req: Request, url: URL) => Promise<Response | null> | Response | null;
   readonly onError?: (error: unknown) => void;
 }
 
@@ -43,11 +45,12 @@ export function startStatusHttpServer(options: StartStatusHttpOptions): StatusHt
   const assetsRoot = options.assetsDir ? resolve(options.assetsDir) : null;
   const realAssetsRoot = assetsRoot && existsSync(assetsRoot) ? realpathSync(assetsRoot) : assetsRoot;
   const assetsPrefix = realAssetsRoot ? (realAssetsRoot.endsWith(sep) ? realAssetsRoot : `${realAssetsRoot}${sep}`) : null;
+  const replaysRoot = options.replaysDir ? resolve(options.replaysDir) : null;
 
   const server = Bun.serve({
     hostname: host,
     port: requestedPort,
-    fetch(req, srv) {
+    async fetch(req, srv) {
       const url = new URL(req.url);
       if (url.pathname === "/health") {
         const snap = options.getSnapshot();
@@ -106,6 +109,42 @@ export function startStatusHttpServer(options: StartStatusHttpOptions): StatusHt
               "Cache-Control": "public, max-age=3600",
             },
           });
+        }
+      }
+      if (replaysRoot && url.pathname.startsWith("/replays/")) {
+        const rawRel = url.pathname.slice("/replays/".length);
+        if (rawRel.includes("..") || rawRel.includes("\0") || rawRel.length === 0) {
+          return new Response("Forbidden", { status: 403 });
+        }
+        const realReplaysRoot = existsSync(replaysRoot) ? realpathSync(replaysRoot) : null;
+        if (realReplaysRoot) {
+          const replaysPrefix = realReplaysRoot.endsWith(sep) ? realReplaysRoot : `${realReplaysRoot}${sep}`;
+          const rel = normalize(rawRel);
+          const candidate = resolve(realReplaysRoot, rel);
+          if (candidate.startsWith(replaysPrefix) && existsSync(candidate)) {
+            if (extname(candidate).toLowerCase() !== ".gbx") {
+              return new Response("Forbidden", { status: 403 });
+            }
+            const resolvedReal = realpathSync(candidate);
+            if (!resolvedReal.startsWith(replaysPrefix) || !statSync(resolvedReal).isFile()) {
+              return new Response("Forbidden", { status: 403 });
+            }
+            const bytes = readFileSync(resolvedReal);
+            return new Response(bytes, {
+              status: 200,
+              headers: {
+                "Content-Type": "application/octet-stream",
+                "Content-Length": String(bytes.byteLength),
+                "Cache-Control": "public, max-age=300",
+              },
+            });
+          }
+        }
+      }
+      if (options.onRequest) {
+        const handled = await options.onRequest(req, url);
+        if (handled) {
+          return handled;
         }
       }
       return new Response("Not Found", { status: 404 });

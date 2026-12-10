@@ -239,6 +239,10 @@ export class MockDedicatedServer {
     this.handlers.set("SetMaxPlayers", () => true);
     this.handlers.set("SetMaxSpectators", () => true);
     this.handlers.set("SetChatTime", () => true);
+    this.handlers.set("GetScriptName", () => ({
+      CurrentValue: "TimeAttack.Script.txt",
+      NextValue: "TimeAttack.Script.txt",
+    }));
     this.handlers.set("SetScriptName", () => true);
     this.handlers.set("SendBill", () => 101);
     this.handlers.set("GetValidationReplay", () => new Uint8Array([71, 66, 88, 1, 2, 3]));

@@ -190,12 +190,27 @@ export function createManiaExchangeClient(options: ManiaExchangeClientOptions): 
       if (typeof first === "object" && first !== null && !Array.isArray(first)) {
         const obj = first as Record<string, unknown>;
         const timeMs = typeof obj.ReplayTime === "number" ? obj.ReplayTime : 0;
+        const replayId =
+          typeof obj.ReplayId === "number"
+            ? obj.ReplayId
+            : typeof obj.ReplayID === "number"
+              ? obj.ReplayID
+              : undefined;
         const user =
           typeof obj.User === "object" && obj.User !== null
             ? String((obj.User as Record<string, unknown>).Name ?? "")
-            : "";
+            : typeof obj.Username === "string"
+              ? obj.Username
+              : "";
+        const hasFile = obj.HasFile !== false;
         if (timeMs > 0) {
-          wr = { mapId: id, timeMs, holder: user };
+          wr = {
+            mapId: id,
+            timeMs,
+            holder: user,
+            replayId,
+            replayUrl: hasFile && replayId && replayId > 0 ? `${baseUrls[site]}/recordgbx/${replayId}` : undefined,
+          };
         }
       }
       setCached(key, wr);

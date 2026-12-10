@@ -76,12 +76,14 @@ export function renderRecordsCard(view: RecordsWidgetView): ManiaLinkNode {
                   />
                 ) : null}
                 <frame pos={`1.8 ${y}`} z-index={2}>
-                  {row.isCurrentPlayer ? (
+                  {row.isCurrentPlayer || row.rowAction ? (
                     <quad
                       pos={`0 ${selectedOffset}`}
                       z-index={0}
                       size={`${width - 3.6} ${selectedRowH}`}
-                      bgcolor={view.highlightColor}
+                      bgcolor={row.isCurrentPlayer ? view.highlightColor : `${theme.hex.surface}00`}
+                      bgcolorfocus={row.rowAction ? `${theme.hex.accent}33` : undefined}
+                      action={row.rowAction}
                     />
                   ) : null}
                   <label
@@ -249,12 +251,14 @@ export function renderRecordsWindow(view: RecordsWindowView): ManiaLinkNode {
           const y = -(10.8 + idx * rowPitch);
           return (
             <frame pos={`2.6 ${y}`} z-index={2}>
-              {row.isCurrentPlayer ? (
+              {row.isCurrentPlayer || row.rowAction ? (
                 <quad
                   pos={`0 ${selectedOffset}`}
                   z-index={0}
-                  size={`${w - 5.2} ${selectedRowH}`}
-                  bgcolor={view.highlightColor}
+                  size={`${row.ghostAction ? w - 24.4 : w - 5.2} ${selectedRowH}`}
+                  bgcolor={row.isCurrentPlayer ? view.highlightColor : `${theme.hex.surface}00`}
+                  bgcolorfocus={row.rowAction ? `${theme.hex.accent}33` : undefined}
+                  action={row.rowAction}
                 />
               ) : null}
               <label
@@ -279,12 +283,27 @@ export function renderRecordsWindow(view: RecordsWindowView): ManiaLinkNode {
               <label
                 pos={`25 ${midY}`}
                 z-index={1}
-                size="81 4.0"
+                size={`${row.ghostAction ? 62 : 81} 4.0`}
                 valign="center2"
                 style={BRAND_UI.fontStyle}
                 text={`${theme.chat.text}${row.displayName}`}
                 textsize={BRAND_UI.bodyTextSize}
               />
+              {row.ghostAction ? (
+                <ActionButton
+                  posX={w - 23.0}
+                  posY={0}
+                  width={17.6}
+                  height={rowH}
+                  label="REPLAY"
+                  labelColorHex={theme.hex.accent}
+                  theme={theme}
+                  assetsBaseUrl={assetsBaseUrl}
+                  action={row.ghostAction}
+                  textSize={0.9}
+                  zIndex={3}
+                />
+              ) : null}
             </frame>
           );
         })}

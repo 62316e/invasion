@@ -308,13 +308,71 @@ export const adminPlugin = definePlugin({
             await cmd.broadcast(`Admin ${adminLabel} restarted the map.`);
             await server.restartMap();
             break;
+          case "timelimit": {
+            if (!(await requirePerm(PERMISSIONS.MAP_EXTEND))) return;
+            const parsed = Number.parseFloat(cmd.args[1] ?? "");
+            if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1440) {
+              await cmd.reply(`Usage: ${t.chat.accent}//timelimit <minutes>${t.chat.text} (e.g. //timelimit 5)`);
+              return;
+            }
+            const res = await server.setBaseLimit(parsed);
+            if (!res.ok) {
+              await cmd.reply(`${t.chat.warning}${res.reason}`);
+              return;
+            }
+            if (res.kind === "time") {
+              await cmd.broadcast(
+                `Admin ${adminLabel} set default time limit to ${t.chat.accent}${formatSecondsClock(res.newLimit)}`
+              );
+            } else {
+              await cmd.broadcast(`Admin ${adminLabel} set default points limit to ${t.chat.accent}${res.newLimit}`);
+            }
+            break;
+          }
+          case "ext":
           case "extend": {
             if (!(await requirePerm(PERMISSIONS.MAP_EXTEND))) return;
+            const rawArg = cmd.args[1]?.trim().toLowerCase();
+            if (rawArg === "set") {
+              const parsed = Number.parseFloat(cmd.args[2] ?? "");
+              if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1440) {
+                await cmd.reply(`Usage: ${t.chat.accent}//ext set <minutes>${t.chat.text} (temporary for current map)`);
+                return;
+              }
+              const res = await server.setTempLimit(parsed);
+              if (!res.ok) {
+                await cmd.reply(`${t.chat.warning}${res.reason}`);
+                return;
+              }
+              if (res.kind === "time") {
+                await cmd.broadcast(
+                  `Admin ${adminLabel} set current map time limit to ${t.chat.accent}${formatSecondsClock(res.newLimit)}`
+                );
+              } else {
+                await cmd.broadcast(`Admin ${adminLabel} set current map points limit to ${t.chat.accent}${res.newLimit}`);
+              }
+              break;
+            }
+            if (rawArg === "reset" || rawArg === "default") {
+              const res = await server.resetLimit();
+              if (!res.ok) {
+                await cmd.reply(`${t.chat.warning}${res.reason}`);
+                return;
+              }
+              if (res.kind === "time") {
+                await cmd.broadcast(
+                  `Admin ${adminLabel} reset time limit to ${t.chat.accent}${formatSecondsClock(res.newLimit)}`
+                );
+              } else {
+                await cmd.broadcast(`Admin ${adminLabel} reset points limit to ${t.chat.accent}${res.newLimit}`);
+              }
+              break;
+            }
             let amount: number | undefined;
             if (cmd.args[1] !== undefined) {
               const parsed = Number.parseFloat(cmd.args[1]);
-              if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 120) {
-                await cmd.reply(`${t.chat.warning}Invalid amount "${cmd.args[1]}".`);
+              if (!Number.isFinite(parsed) || parsed === 0 || Math.abs(parsed) > 1440) {
+                await cmd.reply(`${t.chat.warning}Invalid amount "${cmd.args[1]}". Use minutes (e.g. 5, -5) or "reset".`);
                 return;
               }
               amount = parsed;
@@ -325,12 +383,14 @@ export const adminPlugin = definePlugin({
               return;
             }
             if (res.kind === "time") {
+              const verb = res.addedSeconds < 0 ? "reduced" : "extended";
               await cmd.broadcast(
-                `Admin ${adminLabel} extended time limit by ${t.chat.accent}${formatSecondsClock(res.addedSeconds)} ${t.chat.muted}(${formatSecondsClock(res.newLimit)})`
+                `Admin ${adminLabel} ${verb} time limit by ${t.chat.accent}${formatSecondsClock(Math.abs(res.addedSeconds))} ${t.chat.muted}(${formatSecondsClock(res.newLimit)})`
               );
             } else {
+              const verb = res.addedPoints < 0 ? "reduced" : "extended";
               await cmd.broadcast(
-                `Admin ${adminLabel} extended points limit by ${t.chat.accent}${res.addedPoints} ${t.chat.muted}(${res.newLimit})`
+                `Admin ${adminLabel} ${verb} points limit by ${t.chat.accent}${Math.abs(res.addedPoints)} ${t.chat.muted}(${res.newLimit})`
               );
             }
             break;
@@ -847,19 +907,49 @@ export const adminPlugin = definePlugin({
             if (!(await requirePerm(PERMISSIONS.SERVER_CONTROL))) return;
             const scriptMap: Record<string, string> = {
               ta: "TimeAttack.Script.txt",
+              timeattack: "TimeAttack.Script.txt",
+              round: "Rounds.Script.txt",
               rounds: "Rounds.Script.txt",
               laps: "Laps.Script.txt",
               cup: "Cup.Script.txt",
               team: "Team.Script.txt",
             };
-            const scriptName = action === "mode" ? (cmd.args[1]?.trim() ?? "") : scriptMap[action] ?? "";
+            let scriptName = "";
+            if (action === "mode") {
+              const rawArg = (cmd.args[1] ?? "").trim();
+              const lowerArg = rawArg.toLowerCase();
+              if (lowerArg === "reload") {
+                const rawScript = await server.rpc.call("GetScriptName");
+                if (typeof rawScript === "object" && rawScript !== null && !Array.isArray(rawScript)) {
+                  const s = rawScript as Record<string, unknown>;
+                  const cur = typeof s.CurrentValue === "string" ? s.CurrentValue : "";
+                  const next = typeof s.NextValue === "string" ? s.NextValue : "";
+                  scriptName = cur === "<in-development>" || !cur ? next : cur;
+                }
+                if (!scriptName) {
+                  await cmd.reply(`${t.chat.error}Unable to determine current ModeScript name.`);
+                  return;
+                }
+              } else if (lowerArg in scriptMap) {
+                scriptName = scriptMap[lowerArg] ?? "";
+              } else if (rawArg) {
+                scriptName = rawArg.toLowerCase().endsWith(".script.txt") ? rawArg : `${rawArg}.Script.txt`;
+              }
+            } else {
+              scriptName = scriptMap[action] ?? "";
+            }
             if (!scriptName || scriptName.includes("..")) {
-              await cmd.reply(`Usage: ${t.chat.accent}//ta | //rounds | //laps | //cup | //team | //mode <Script.txt>`);
+              await cmd.reply(
+                `Usage: ${t.chat.accent}//mode <reload|ta|rounds|laps|cup|team|Script.txt>`
+              );
               return;
             }
             await server.rpc.call("SetScriptName", scriptName);
+            const verb = action === "mode" && (cmd.args[1] ?? "").trim().toLowerCase() === "reload"
+              ? "reloaded game mode"
+              : "switched next game mode to";
             await cmd.broadcast(
-              `Admin ${adminLabel} switched next game mode to ${t.chat.accent}${scriptName}${t.chat.text} (takes effect on next map).`
+              `Admin ${adminLabel} ${verb} ${t.chat.accent}${scriptName}${t.chat.text} (takes effect on next map/restart).`
             );
             break;
           }

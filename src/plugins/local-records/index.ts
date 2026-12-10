@@ -37,12 +37,15 @@ export const localRecordsPlugin = definePlugin({
       }
       const recs = localRecords.getMapRecords(map.uid, mapLapCount(map), limit);
       const profiles = sdk.players.getByLogins(recs.map((r) => r.playerLogin));
+      const ghosts = sdk.services.get<{ hasSavedReplay(mapUid: string, login: string): boolean }>("ghosts");
       return recs.map((r) => ({
         rank: r.rank,
         login: r.playerLogin,
         displayName: profiles.get(r.playerLogin)?.nickname ?? r.playerLogin,
         formattedTime: formatRaceTime(r.score),
         isCurrentPlayer: r.playerLogin === viewerLogin,
+        rowAction: `inv:cpt:local:${r.rank}`,
+        ghostAction: ghosts?.hasSavedReplay(map.uid, r.playerLogin) ? `inv:ghost:local:${r.playerLogin}` : undefined,
       }));
     };
 

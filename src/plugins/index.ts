@@ -4,6 +4,7 @@ import { adminPlugin } from "./admin/index.ts";
 import { chatlogPlugin } from "./chatlog/index.ts";
 import { dedimaniaPlugin } from "./dedimania/index.ts";
 import { donationsPlugin } from "./donations/index.ts";
+import { ghostsPlugin } from "./ghosts/index.ts";
 import { huntPlugin } from "./hunt/index.ts";
 import { idleKickPlugin } from "./idle-kick/index.ts";
 import { karmaPlugin } from "./karma/index.ts";
@@ -24,6 +25,7 @@ export const BUILTIN_PLUGINS: readonly SdkPlugin[] = [
   dedimaniaPlugin,
   karmaPlugin,
   splitsPlugin,
+  ghostsPlugin,
   votesPlugin,
   donationsPlugin,
   playtimePlugin,

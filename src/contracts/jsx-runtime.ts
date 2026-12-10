@@ -121,6 +121,7 @@ interface EntryProps extends BaseMlProps {
 interface FrameProps extends BaseMlProps {
   clip?: 0 | 1 | boolean;
   clipsizen?: string;
+  clipposn?: string;
 }
 
 interface ScriptProps {

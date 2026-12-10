@@ -152,6 +152,30 @@ export const splitsPlugin = definePlugin({
       },
     });
 
+    sdk.manialink.registerActionPrefix("inv:cpt:", async (actionCtx) => {
+      const server = sdk.servers.get(actionCtx.serverId);
+      if (!server) return;
+      const tail = actionCtx.action.slice("inv:cpt:".length);
+      const sep = tail.indexOf(":");
+      if (sep <= 0) return;
+      const source = tail.slice(0, sep);
+      const rank = Number.parseInt(tail.slice(sep + 1), 10);
+      if ((source !== "dedi" && source !== "local") || !Number.isFinite(rank) || rank < 1) {
+        return;
+      }
+      const prev = splitTargetByLogin.get(actionCtx.login);
+      if (prev && prev.source === source && prev.rank === rank) {
+        return;
+      }
+      splitTargetByLogin.set(actionCtx.login, { source, rank });
+      await sdk.hud.renderPlayer(server, actionCtx.login, true);
+      const t = sdk.getTheme(actionCtx.serverId);
+      await server.sendChatToLogin(
+        actionCtx.login,
+        `${t.chat.success}Checkpoint split target set to ${source === "dedi" ? "Dedi" : "Local"} #${rank}.`
+      );
+    });
+
     sdk.chat.register({
       name: "cpt",
       summary: "Set checkpoint split target (/cpt <rank> <dedi|local>)",

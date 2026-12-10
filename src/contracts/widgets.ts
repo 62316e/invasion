@@ -19,6 +19,8 @@ export interface RecordRowView {
   readonly displayName: string;
   readonly formattedTime: string;
   readonly isCurrentPlayer: boolean;
+  readonly rowAction?: string;
+  readonly ghostAction?: string;
 }
 
 export interface RecordsWidgetView {

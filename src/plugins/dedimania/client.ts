@@ -403,6 +403,7 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
             !bannedLogins.has(t.login) &&
             t.login !== "----------" &&
             t.best > 5000 &&
+            t.best <= 10800000 &&
             t.checkpoints.length > 0 &&
             t.checkpoints[t.checkpoints.length - 1] === t.best
         )
@@ -752,6 +753,7 @@ export function createDedimaniaClient(deps: DedimaniaClientDeps): DedimaniaClien
             !bannedLogins.has(t.login) &&
             t.login !== "----------" &&
             t.best > 5000 &&
+            t.best <= 10800000 &&
             t.checkpoints.length > 0 &&
             t.checkpoints[t.checkpoints.length - 1] === t.best
         )

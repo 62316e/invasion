@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import type {
   AdminGroupStore,
   ChatRouter,
@@ -27,6 +27,7 @@ import { createThemeProvider } from "../modules/theme/index.ts";
 import { BUILTIN_PLUGINS, loadExternalPlugin } from "../plugins/index.ts";
 import type {
   ManiaExchangeClient,
+  PluginHttpHandler,
   PluginSdk,
   SdkPlugin,
   ServerSnapshot,
@@ -95,8 +96,10 @@ export function createInvasionOrchestrator(
   const services = new Map<string, unknown>();
   const lastPluginAlertAt = new Map<string, number>();
   const statusContributors: ((serverId: string) => ServerStatusExtension)[] = [];
+  const httpRoutes: { readonly prefix: string; readonly handler: PluginHttpHandler }[] = [];
   const loadedPlugins: string[] = [];
   const assetsDir = resolve(import.meta.dir, "../../assets");
+  const replaysDir = config.databasePath === ":memory:" ? undefined : resolve(dirname(config.databasePath), "replays");
   let statusHttp: StatusHttpServer | null = null;
   let backupScheduler: BackupScheduler | null = null;
   let externalPluginsLoaded = false;
@@ -110,16 +113,16 @@ export function createInvasionOrchestrator(
     return lower === "127.0.0.1" || lower === "localhost" || lower === "::1";
   };
 
-  const getAssetsBaseUrl = (serverId?: string): string | undefined => {
+  const getPublicBaseUrl = (serverId?: string): string | undefined => {
     if (config.statusHttp?.publicUrl) {
-      return `${config.statusHttp.publicUrl}/assets`;
+      return config.statusHttp.publicUrl.replace(/\/+$/, "");
     }
     if (!statusHttp) {
       return undefined;
     }
     const httpHost = config.statusHttp?.host ?? "127.0.0.1";
     if (!isLoopbackHost(httpHost)) {
-      return `${statusHttp.url}/assets`;
+      return statusHttp.url;
     }
     if (serverId) {
       const srv = servers.get(serverId);
@@ -129,7 +132,17 @@ export function createInvasionOrchestrator(
     } else if ([...servers.values()].some((srv) => !isLoopbackHost(srv.config.host))) {
       return undefined;
     }
-    return `${statusHttp.url}/assets`;
+    return statusHttp.url;
+  };
+
+  const getAssetsBaseUrl = (serverId?: string): string | undefined => {
+    const base = getPublicBaseUrl(serverId);
+    return base ? `${base}/assets` : undefined;
+  };
+
+  const getReplaysBaseUrl = (serverId?: string): string | undefined => {
+    const base = getPublicBaseUrl(serverId);
+    return base && replaysDir ? `${base}/replays` : undefined;
   };
 
   const hudController = createHudController({
@@ -175,6 +188,7 @@ export function createInvasionOrchestrator(
 
   const sdk: PluginSdk = {
     version: INVASION_VERSION,
+    replaysDir,
     db,
     logger,
     settings,
@@ -208,6 +222,7 @@ export function createInvasionOrchestrator(
       list: () => [...servers.values()],
     },
     getTheme,
+    getReplaysBaseUrl,
     formatPlayer(serverId: string, login: string, resetColor?: string): string {
       const t = getTheme(serverId);
       return formatPlayerName(players, serverId, login, resetColor ?? t.chat.text, t.chat.text);
@@ -266,6 +281,16 @@ export function createInvasionOrchestrator(
     },
     registerStatusContributor(fn: (serverId: string) => ServerStatusExtension): void {
       statusContributors.push(fn);
+    },
+    registerHttpRoute(prefix: string, handler: PluginHttpHandler): () => void {
+      const entry = { prefix, handler };
+      httpRoutes.push(entry);
+      return () => {
+        const idx = httpRoutes.indexOf(entry);
+        if (idx >= 0) {
+          httpRoutes.splice(idx, 1);
+        }
+      };
     },
   };
 
@@ -354,9 +379,21 @@ export function createInvasionOrchestrator(
           host: config.statusHttp.host,
           port: config.statusHttp.port,
           assetsDir,
+          replaysDir,
           shutdownToken: config.statusHttp.shutdownToken,
           getSnapshot: getStatusSnapshot,
           onShutdown: options.onShutdownRequested,
+          onRequest: async (req, url) => {
+            for (const route of httpRoutes) {
+              if (url.pathname === route.prefix || url.pathname.startsWith(`${route.prefix}/`)) {
+                const res = await route.handler(req, url);
+                if (res) {
+                  return res;
+                }
+              }
+            }
+            return null;
+          },
           onError: (error) => {
             logger.error("Status HTTP shutdown handler failed", { error: String(error) });
           },

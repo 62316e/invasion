@@ -78,13 +78,13 @@ main() {${entranceBlock}
   while (True) {
     yield;
     if (GlowClip != Null && Glow != Null) {
-      declare Real W = GlowClip.Size.X;
-      declare Real H = GlowClip.Size.Y;
-      if (W <= 0.) W = GlowClip.ClipWindowSize.X;
-      if (H <= 0.) H = GlowClip.ClipWindowSize.Y;
+      declare Real W = GlowClip.ClipWindowSize.X;
+      declare Real H = GlowClip.ClipWindowSize.Y;
+      if (W <= 0.) W = GlowClip.Size.X;
+      if (H <= 0.) H = GlowClip.Size.Y;
       declare Real RelX = MouseX - GlowClip.AbsolutePosition_V3.X;
       declare Real RelY = MouseY - GlowClip.AbsolutePosition_V3.Y;
-      declare Boolean Inside = RelX >= -2. && RelX <= W + 2. && RelY <= 2. && RelY >= -(H + 2.);
+      declare Boolean Inside = W > 0. && H > 0. && RelX >= -2. && RelX <= W + 2. && RelY <= 2. && RelY >= -(H + 2.);
       if (Inside) {
         declare Real TargetX = RelX;
         if (TargetX < 2.) TargetX = 2.;

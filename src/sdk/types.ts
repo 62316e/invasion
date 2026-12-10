@@ -64,6 +64,9 @@ export interface ServerHandle {
   skipMap(): Promise<void>;
   restartMap(): Promise<void>;
   extendLimit(amount?: number): Promise<ExtendLimitResult>;
+  setTempLimit(amount: number): Promise<ExtendLimitResult>;
+  resetLimit(): Promise<ExtendLimitResult>;
+  setBaseLimit(amount: number): Promise<ExtendLimitResult>;
   chooseNextMap(fileName: string): Promise<void>;
   addMapFromBytes(relativePath: string, bytes: Uint8Array): Promise<(DedicatedMapInfo & { copperPrice: number }) | null>;
   removeMap(fileName: string, eraseFile?: boolean): Promise<boolean>;
@@ -94,6 +97,7 @@ export interface ServerHandle {
   sendBill(fromLogin: string, amount: number, label: string, destinationLogin?: string): Promise<number>;
   getValidationReplay(login: string): Promise<Uint8Array>;
   getBestGhostReplay(login: string): Promise<Uint8Array>;
+  triggerModeScriptEvent(method: string, params?: readonly string[]): Promise<void>;
 }
 
 export interface PluginEventMap {
@@ -154,6 +158,11 @@ export interface PluginEventMap {
     readonly method: string;
     readonly params: readonly unknown[];
   };
+  modeScriptCallback: {
+    readonly server: ServerHandle;
+    readonly name: string;
+    readonly args: readonly string[];
+  };
   serverStop: {
     readonly server: ServerHandle;
   };
@@ -195,8 +204,11 @@ export interface PluginErrorNotifyOptions {
   readonly error?: unknown;
 }
 
+export type PluginHttpHandler = (req: Request, url: URL) => Promise<Response | null> | Response | null;
+
 export interface PluginSdk {
   readonly version: string;
+  readonly replaysDir?: string;
   readonly db: DatabaseHandle;
   readonly logger: Logger;
   readonly settings: SettingsStore;
@@ -214,6 +226,7 @@ export interface PluginSdk {
     list(): readonly ServerHandle[];
   };
   getTheme(serverId: string): ResolvedTheme;
+  getReplaysBaseUrl(serverId?: string): string | undefined;
   formatPlayer(serverId: string, login: string, resetColor?: string): string;
   formatMap(name: string, resetColor?: string): string;
   hasPermission(serverId: string, login: string, permission: string): boolean;
@@ -224,6 +237,7 @@ export interface PluginSdk {
     options?: PluginErrorNotifyOptions
   ): Promise<void>;
   registerStatusContributor(fn: (serverId: string) => ServerStatusExtension): void;
+  registerHttpRoute(prefix: string, handler: PluginHttpHandler): () => void;
 }
 
 export interface SdkPlugin {

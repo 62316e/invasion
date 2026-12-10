@@ -40,7 +40,7 @@ const TM2_ENV_NAMES: Readonly<Record<number, string>> = {
   4: "Lagoon",
 };
 
-const MAP_FIELDS = "MapId,MapUid,Name,GbxMapName,Uploader.Name,Environment,MoodFull,TitlePack,AwardCount,Length";
+const MAP_FIELDS = "MapId,MapUid,Name,GbxMapName,Uploader.Name,Environment,Vehicle,MoodFull,TitlePack,AwardCount,Length";
 const MAX_MX_DOWNLOAD_BYTES = 16 * 1024 * 1024;
 const MAX_MX_CACHE_ENTRIES = 500;
 
@@ -329,6 +329,7 @@ export function createManiaExchangeClient(options: ManiaExchangeClientOptions): 
         const envId = TM2_ENV_IDS[options.environment.trim().toLowerCase()];
         if (envId !== undefined) {
           params.set("environment", String(envId));
+          params.set("vehicle", String(envId));
         }
       }
       if (options?.author && options.author.trim().length > 0) {
@@ -343,6 +344,7 @@ export function createManiaExchangeClient(options: ManiaExchangeClientOptions): 
       if (options?.maxLengthMs && options.maxLengthMs > 0) {
         params.set("lengthmax", String(Math.floor(options.maxLengthMs)));
       }
+      const expectedVehicle = options?.environment ? TM2_ENV_IDS[options.environment.trim().toLowerCase()] : undefined;
       const url = `${baseUrls[site]}/api/maps?${params.toString()}`;
       const batches = await Promise.all(Array.from({ length: draws }, () => fetchJson(url)));
       const seen = new Set<number>();
@@ -350,6 +352,12 @@ export function createManiaExchangeClient(options: ManiaExchangeClientOptions): 
       for (const json of batches) {
         const results = Array.isArray(json?.Results) ? json.Results : [];
         for (const raw of results) {
+          if (expectedVehicle !== undefined && typeof raw === "object" && raw !== null) {
+            const vehicle = (raw as Record<string, unknown>).Vehicle;
+            if (typeof vehicle === "number" && vehicle !== expectedVehicle) {
+              continue;
+            }
+          }
           const parsed = parseMapSummary(raw);
           if (!parsed || seen.has(parsed.mapId)) {
             continue;

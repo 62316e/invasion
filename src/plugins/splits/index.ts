@@ -125,20 +125,20 @@ export const splitsPlugin = definePlugin({
           const picked = localRecs[pref.rank - 1];
           if (picked && picked.checkpoints.length > 0) {
             targetCps = picked.checkpoints;
-            targetLabel = `Loc #${picked.rank}`;
+            targetLabel = `Loc ${picked.rank}.`;
           }
         } else if (pref?.source === "dedi") {
           const picked = dediRecs[pref.rank - 1];
           if (picked && picked.checkpoints.length > 0) {
             targetCps = picked.checkpoints;
-            targetLabel = `Dedi #${picked.rank}`;
+            targetLabel = `Dedi ${picked.rank}.`;
           }
         } else if (dediRecs[0] && dediRecs[0].checkpoints.length > 0) {
           targetCps = dediRecs[0].checkpoints;
-          targetLabel = "Dedi #1";
+          targetLabel = "Dedi 1.";
         } else if (localRecs[0] && localRecs[0].checkpoints.length > 0) {
           targetCps = localRecs[0].checkpoints;
-          targetLabel = "Loc #1";
+          targetLabel = "Loc 1.";
         }
 
         return renderSplitsWidget({

@@ -110,7 +110,7 @@ export function renderPlayersWindow(view: {
                 halign="right"
                 valign="center2"
                 style={BRAND_UI.fontStyle}
-                text={`${theme.chat.text}${row.index}.`}
+                text={`${theme.chat.muted}${row.index}.`}
                 textsize={BRAND_UI.bodyTextSize}
               />
               <label
@@ -916,7 +916,7 @@ export function renderStatsWindow(view: {
                       halign="right"
                       valign="center2"
                       style={BRAND_UI.fontStyle}
-                      text={`${theme.chat.text}${row.rank}.`}
+                      text={`${theme.chat.muted}${row.rank}.`}
                       textsize={BRAND_UI.bodyTextSize}
                     />
                     <label

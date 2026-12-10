@@ -1,4 +1,4 @@
-import type { GbxMapHeader } from "../../sdk/index.ts";
+import { extractGbxAuthorNick, extractGbxMapInfo, type GbxMapHeader } from "../../sdk/index.ts";
 
 function extractAttr(tag: string, attr: string): string {
   const pattern = new RegExp(`\\b${attr}="([^"]*)"`, "i");
@@ -47,12 +47,16 @@ export function parseGbxHeader(data: Uint8Array): GbxMapHeader | null {
   }
 
   const authorTime = toInt(extractAttr(times, "authortime"));
-  const nbLaps = toInt(extractAttr(desc, "nblaps"));
+  const binaryInfo = extractGbxMapInfo(data);
+  const nbLaps = binaryInfo && binaryInfo.nbLaps > 0 ? binaryInfo.nbLaps : toInt(extractAttr(desc, "nblaps"));
+  const nbCheckpoints = binaryInfo ? binaryInfo.nbCheckpoints : toInt(extractAttr(desc, "nbcheckpoints"));
+  const authorNick = extractGbxAuthorNick(data);
 
   return {
     uid,
     name: extractAttr(ident, "name"),
     author: extractAttr(ident, "author"),
+    authorNick: authorNick || undefined,
     environment: extractAttr(desc, "envir"),
     mood: extractAttr(desc, "mood"),
     bronzeTime: toInt(extractAttr(times, "bronze")),
@@ -62,7 +66,7 @@ export function parseGbxHeader(data: Uint8Array): GbxMapHeader | null {
     copperPrice: toInt(extractAttr(desc, "price")),
     lapRace: nbLaps > 1 || extractAttr(desc, "type").toLowerCase() === "race",
     nbLaps,
-    nbCheckpoints: toInt(extractAttr(desc, "nbcheckpoints")),
+    nbCheckpoints,
     validated: authorTime > 0,
   };
 }

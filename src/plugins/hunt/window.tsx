@@ -96,7 +96,7 @@ export function renderHuntWindow(view: HuntWindowView): ManiaLinkNode {
                   halign="right"
                   valign="center2"
                   style={BRAND_UI.fontStyle}
-                  text={`${theme.chat.text}${row.index}.`}
+                  text={`${theme.chat.muted}${row.index}.`}
                   textsize={BRAND_UI.bodyTextSize}
                 />
                 <label

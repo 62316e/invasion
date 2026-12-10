@@ -1,4 +1,5 @@
 import type { DatabaseHandle, OnlinePlayer, PlayerRecord, PlayerStore } from "../../contracts/index.ts";
+import { safeDisplayName } from "../../sdk/index.ts";
 import { PLAYERS_MIGRATIONS } from "./schema.ts";
 
 interface PlayerRow extends Record<string, unknown> {
@@ -14,7 +15,7 @@ interface PlayerRow extends Record<string, unknown> {
 function toRecord(row: PlayerRow): PlayerRecord {
   return {
     login: row.login,
-    nickname: row.nickname,
+    nickname: safeDisplayName(row.nickname, row.login),
     nation: row.nation,
     ip: row.ip,
     wins: row.wins,
@@ -136,6 +137,7 @@ export function createPlayerStore(db: DatabaseHandle): PlayerStore {
     trackOnline(serverId, player, now): OnlinePlayer {
       const entry: OnlinePlayer = {
         ...player,
+        nickname: safeDisplayName(player.nickname, player.login),
         connectedAt: nowSeconds(now),
       };
       serverMap(serverId).set(player.login, entry);
@@ -171,6 +173,7 @@ export function createPlayerStore(db: DatabaseHandle): PlayerStore {
         const existing = map.get(player.login);
         map.set(player.login, {
           ...player,
+          nickname: safeDisplayName(player.nickname, player.login),
           connectedAt: existing?.connectedAt ?? ts,
         });
       }

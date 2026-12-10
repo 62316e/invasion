@@ -3,6 +3,7 @@ import type {
   ChatRouter,
   DatabaseHandle,
   DedicatedMapInfo,
+  GifConfig,
   HudStore,
   Logger,
   ManiaLinkEngine,
@@ -32,6 +33,8 @@ export interface ServerSnapshot {
   readonly serverBuild: string;
   readonly serverPath: string;
   readonly titleId: string;
+  readonly scriptName?: string;
+  readonly hasGravity?: boolean;
   readonly mxSite: MxSite;
   readonly state: RpcClientState;
   readonly phase: MatchPhase;
@@ -88,7 +91,7 @@ export interface ServerHandle {
   cleanBlackList(): Promise<void>;
   mutePlayer(login: string): Promise<void>;
   unmutePlayer(login: string): Promise<void>;
-  forceSpectator(login: string, mode?: 0 | 1 | 2): Promise<void>;
+  forceSpectator(login: string, mode?: 0 | 1 | 2 | 3): Promise<void>;
   endRound(): Promise<void>;
   endWarmUp(): Promise<void>;
   setPause(paused: boolean): Promise<void>;
@@ -216,6 +219,7 @@ export type PluginHttpHandler = (req: Request, url: URL) => Promise<Response | n
 export interface PluginSdk {
   readonly version: string;
   readonly replaysDir?: string;
+  readonly gifConfig?: GifConfig;
   readonly db: DatabaseHandle;
   readonly logger: Logger;
   readonly settings: SettingsStore;

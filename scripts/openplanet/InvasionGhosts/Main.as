@@ -227,6 +227,10 @@ void ReportGhostStatus(CTrackMania@ app, const string &in reqKey, bool ok, const
     while (!req.Finished() && (Time::Now - started) < 5000) {
         yield();
     }
+    if (!req.Finished()) {
+        warn("[InvasionReplays] Status report timed out after 5s");
+        return;
+    }
     if (req.ResponseCode() != 200) {
         warn("[InvasionReplays] Status report failed (HTTP " + tostring(req.ResponseCode()) + "): " + req.String());
     }
@@ -278,7 +282,15 @@ void LoadGhostFromUrl(CTrackMania@ app, const string &in url, const string &in l
         yield();
     }
 
-    if (!req.Finished() || req.ResponseCode() != 200) {
+    if (!req.Finished()) {
+        g_statusText = "HTTP download timed out after 15s";
+        warn("[InvasionReplays] " + g_statusText);
+        g_busy = false;
+        ReportGhostStatus(app, reqKey, false, label, g_statusText);
+        return;
+    }
+
+    if (req.ResponseCode() != 200) {
         g_statusText = "HTTP download failed (" + tostring(req.ResponseCode()) + "): " + req.Error();
         warn("[InvasionReplays] " + g_statusText);
         g_busy = false;
@@ -365,7 +377,12 @@ void PollInvasionApi(CTrackMania@ app, const string &in mapUid, const string &in
         yield();
     }
 
-    if (!req.Finished() || req.ResponseCode() != 200) {
+    if (!req.Finished()) {
+        g_statusText = "API timed out, retrying";
+        return;
+    }
+
+    if (req.ResponseCode() != 200) {
         g_statusText = "API unreachable (HTTP " + tostring(req.ResponseCode()) + ")";
         return;
     }

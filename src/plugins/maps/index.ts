@@ -3,6 +3,7 @@ import {
   definePlugin,
   formatRaceTime,
   mapLapCount,
+  safeDisplayName,
   type DedimaniaService,
   type LocalRecordStore,
   type ManiaExchangeClient,
@@ -80,12 +81,21 @@ export const mapsPlugin = definePlugin({
         });
     };
 
-    const resolveAuthor = (serverId: string, authorLogin: string): string => {
-      return (
+    const resolveAuthor = (serverId: string, authorLogin: string, authorNick?: string, mapUid?: string): string => {
+      if (authorNick && authorNick.trim().length > 0) {
+        return safeDisplayName(authorNick, authorLogin);
+      }
+      if (mapUid) {
+        const storedNick = maps.getByUid(mapUid)?.authorNick;
+        if (storedNick && storedNick.trim().length > 0) {
+          return safeDisplayName(storedNick, authorLogin);
+        }
+      }
+      const raw =
         sdk.players.getOnlinePlayer(serverId, authorLogin)?.nickname ??
         sdk.players.getByLogin(authorLogin)?.nickname ??
-        authorLogin
-      );
+        authorLogin;
+      return safeDisplayName(raw, authorLogin);
     };
 
     const browserState = new Map<string, MapsBrowserState>();
@@ -105,7 +115,9 @@ export const mapsPlugin = definePlugin({
         state.page = page;
       }
       const pool = maps.getServerPool(server.id);
-      const queuedUids = new Set(maps.getJukebox(server.id).map((j) => j.mapUid));
+      const jukeboxQueue = maps.getJukebox(server.id);
+      const queuedUids = new Set(jukeboxQueue.map((j) => j.mapUid));
+      const jukeboxPosByUid = new Map(jukeboxQueue.map((j, idx) => [j.mapUid, idx + 1]));
       const localRecords = sdk.services.get<LocalRecordStore>("local-records");
       const karmaStore = sdk.services.get<MapRatingStore>("karma");
       const dediSvc = sdk.services.get<DedimaniaService>("dedimania");
@@ -118,8 +130,11 @@ export const mapsPlugin = definePlugin({
         const dediRank = dediRanks.get(m.uid) ?? null;
         const karma = karmaStore?.getSummary(m.uid) ?? { positive: 0, negative: 0, total: 0, percentage: 0 };
         const isQueued = queuedUids.has(m.uid);
+        const displayAuthor = resolveAuthor(server.id, m.author, m.authorNick);
         return {
           map: m,
+          displayAuthor,
+          displayAuthorStripped: sdk.chat.stripFormatting(displayAuthor),
           poolIndex: poolIndex + 1,
           rank: rec?.rank ?? null,
           dediRank,
@@ -133,7 +148,8 @@ export const mapsPlugin = definePlugin({
       const filtered = enriched.filter((item) => {
         if (q) {
           const matchesName = item.map.nameStripped.toLowerCase().includes(q);
-          const matchesAuthor = item.map.author.toLowerCase().includes(q);
+          const matchesAuthor =
+            item.map.author.toLowerCase().includes(q) || item.displayAuthorStripped.toLowerCase().includes(q);
           if (!matchesName && !matchesAuthor) {
             return false;
           }
@@ -152,7 +168,7 @@ export const mapsPlugin = definePlugin({
           case "name":
             return a.map.nameStripped.localeCompare(b.map.nameStripped) * dir;
           case "author":
-            return a.map.author.localeCompare(b.map.author) * dir;
+            return a.displayAuthorStripped.localeCompare(b.displayAuthorStripped) * dir;
           case "at":
             return ((a.map.authorTime || Number.MAX_SAFE_INTEGER) - (b.map.authorTime || Number.MAX_SAFE_INTEGER)) * dir;
           case "karma": {
@@ -174,6 +190,11 @@ export const mapsPlugin = definePlugin({
             return (ad - bd) * dir;
           }
           default:
+            if (state.filter === "jb") {
+              const aj = jukeboxPosByUid.get(a.map.uid) ?? Number.MAX_SAFE_INTEGER;
+              const bj = jukeboxPosByUid.get(b.map.uid) ?? Number.MAX_SAFE_INTEGER;
+              return (aj - bj) * dir;
+            }
             return (a.poolIndex - b.poolIndex) * dir;
         }
       });
@@ -191,22 +212,22 @@ export const mapsPlugin = definePlugin({
 
       const formatLocalRankCell = (rank: number | null): string => {
         if (rank === null) return `${t.chat.muted}-`;
-        if (rank === 1) return `${t.chat.recordLocal}#1`;
-        return `${t.chat.text}#${rank}`;
+        if (rank === 1) return `${t.chat.recordLocal}1.`;
+        return `${t.chat.muted}${rank}.`;
       };
 
       const formatDediRankCell = (rank: number | null): string => {
         if (rank === null) return `${t.chat.muted}-`;
-        if (rank === 1) return `${t.chat.recordDedi}#1`;
-        if (rank <= 3) return `${t.chat.warning}#${rank}`;
-        return `${t.chat.text}#${rank}`;
+        if (rank === 1) return `${t.chat.recordDedi}1.`;
+        if (rank <= 3) return `${t.chat.warning}${rank}.`;
+        return `${t.chat.muted}${rank}.`;
       };
 
       const rows = filtered.slice(start, start + PAGE_SIZE).map((entry) => ({
-        index: entry.poolIndex,
+        index: state.filter === "jb" ? (jukeboxPosByUid.get(entry.map.uid) ?? entry.poolIndex) : entry.poolIndex,
         uid: entry.map.uid,
         name: entry.map.name,
-        author: entry.map.author,
+        author: entry.displayAuthor,
         authorTime: entry.map.authorTime > 0 ? formatRaceTime(entry.map.authorTime) : "-",
         karmaText: formatKarmaCell(entry.karmaPercent),
         playerRankText: formatLocalRankCell(entry.rank),
@@ -216,7 +237,10 @@ export const mapsPlugin = definePlugin({
       }));
 
       const node = renderMapsWindow({
-        title: `Maps (${filtered.length}/${pool.length}) — Click to Jukebox`,
+        title:
+          state.filter === "jb"
+            ? `Jukebox (${filtered.length}) — Next maps in order`
+            : `Maps (${filtered.length}/${pool.length}) — Click to Jukebox`,
         theme: t,
         assetsBaseUrl: sdk.hud.getAssetsBaseUrl(),
         rows,
@@ -234,7 +258,118 @@ export const mapsPlugin = definePlugin({
       await sdk.hud.openWindow(server, login, "MapsWindow", node);
     };
 
-    sdk.events.on("serverSync", ({ server, currentMap, mapList }) => {
+    const jukeboxAppliedByServer = new Set<string>();
+
+    const syncJukeboxHead = async (server: ServerHandle): Promise<void> => {
+      const head = maps.peekJukebox(server.id);
+      if (!head) {
+        return;
+      }
+      try {
+        await server.chooseNextMap(head.fileName);
+        const queuedRecord = maps.getByUid(head.mapUid);
+        if (queuedRecord) {
+          server.setNextMapOverride(
+            {
+              uid: queuedRecord.uid,
+              name: queuedRecord.name,
+              fileName: queuedRecord.fileName,
+              author: queuedRecord.author,
+              authorNick: queuedRecord.authorNick,
+              environment: queuedRecord.environment,
+              mood: queuedRecord.mood,
+              bronzeTime: queuedRecord.bronzeTime,
+              silverTime: queuedRecord.silverTime,
+              goldTime: queuedRecord.goldTime,
+              authorTime: queuedRecord.authorTime,
+              lapRace: queuedRecord.lapRace,
+              nbLaps: queuedRecord.nbLaps,
+              nbCheckpoints: queuedRecord.nbCheckpoints,
+            },
+            true
+          );
+        }
+      } catch (error) {
+        sdk.logger.warn("syncJukeboxHead ChooseNextMap failed", {
+          serverId: server.id,
+          fileName: head.fileName,
+          error: String(error),
+        });
+      }
+    };
+
+    const applyNextJukebox = async (server: ServerHandle): Promise<void> => {
+      if (jukeboxAppliedByServer.has(server.id)) {
+        return;
+      }
+      const queued = maps.dequeueJukebox(server.id);
+      if (!queued) {
+        return;
+      }
+      jukeboxAppliedByServer.add(server.id);
+      try {
+        await server.chooseNextMap(queued.fileName);
+        const queuedRecord = maps.getByUid(queued.mapUid);
+        const nextOverride = queuedRecord
+          ? {
+              uid: queuedRecord.uid,
+              name: queuedRecord.name,
+              fileName: queuedRecord.fileName,
+              author: queuedRecord.author,
+              authorNick: queuedRecord.authorNick,
+              environment: queuedRecord.environment,
+              mood: queuedRecord.mood,
+              bronzeTime: queuedRecord.bronzeTime,
+              silverTime: queuedRecord.silverTime,
+              goldTime: queuedRecord.goldTime,
+              authorTime: queuedRecord.authorTime,
+              lapRace: queuedRecord.lapRace,
+              nbLaps: queuedRecord.nbLaps,
+              nbCheckpoints: queuedRecord.nbCheckpoints,
+            }
+          : null;
+        server.setNextMapOverride(nextOverride, true);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        await sdk.reportPluginError(
+          server.id,
+          "maps",
+          `Failed to queue jukebox map ${queued.mapName}: ${reason}`,
+          { level: "warn", error }
+        );
+      }
+    };
+
+    const nextMapAnnouncedByServer = new Set<string>();
+
+    const announceNextMap = async (server: ServerHandle): Promise<void> => {
+      if (nextMapAnnouncedByServer.has(server.id)) {
+        return;
+      }
+      nextMapAnnouncedByServer.add(server.id);
+      const t = sdk.getTheme(server.id);
+      const head = maps.peekJukebox(server.id);
+      if (head) {
+        const record = maps.getByUid(head.mapUid);
+        const author = record ? resolveAuthor(server.id, record.author, record.authorNick, record.uid) : "?";
+        const envPart = record?.environment ? ` ${t.chat.muted}(${record.environment})` : "";
+        await server.sendChat(
+          `${t.chat.info}Next map will be ${sdk.formatMap(head.mapName, t.chat.info)} ${t.chat.info}by ${t.chat.text}${author}$z$s${t.chat.info}, as requested by ${sdk.formatPlayer(server.id, head.requestedBy, t.chat.info)}${envPart}`
+        );
+        return;
+      }
+      const next = server.snapshot().nextMap;
+      if (!next) {
+        return;
+      }
+      const author = resolveAuthor(server.id, next.author, next.authorNick, next.uid);
+      await server.sendChat(
+        `${t.chat.info}Next map will be ${sdk.formatMap(next.name, t.chat.info)} ${t.chat.info}by ${t.chat.text}${author}$z$s`
+      );
+    };
+
+    sdk.events.on("serverSync", async ({ server, currentMap, mapList }) => {
+      jukeboxAppliedByServer.delete(server.id);
       const mapRows = mapList.map((m) => ({
         ...m,
         nameStripped: sdk.chat.stripFormatting(m.name),
@@ -258,10 +393,19 @@ export const mapsPlugin = definePlugin({
           fileName: currentMap.fileName,
         });
       }
+      await syncJukeboxHead(server);
       refreshMxWr(server, currentMap?.uid ?? null);
     });
 
-    sdk.events.on("mapBegin", ({ server, map }) => {
+    sdk.events.on("mapBegin", async ({ server, map }) => {
+      jukeboxAppliedByServer.delete(server.id);
+      nextMapAnnouncedByServer.delete(server.id);
+      if (map && map.nbCheckpoints === 1 && sdk.settings.getEffective<boolean>(server.id, "maps", "skipNoCheckpoint", true)) {
+        const t = sdk.getTheme(server.id);
+        await server.sendChat(`${t.chat.warning}Skipping ${sdk.formatMap(map.name, t.chat.warning)} ${t.chat.warning}because it has no checkpoints.`);
+        await server.skipMap();
+        return;
+      }
       if (map) {
         maps.upsertMaps([{ ...map, nameStripped: sdk.chat.stripFormatting(map.name) }]);
         maps.recordHistory(server.id, {
@@ -270,50 +414,20 @@ export const mapsPlugin = definePlugin({
           fileName: map.fileName,
         });
       }
+      await syncJukeboxHead(server);
       refreshMxWr(server, map?.uid ?? null);
     });
 
+    sdk.events.on("phaseChange", async ({ server, to }) => {
+      if (to === "podium") {
+        await syncJukeboxHead(server);
+        await announceNextMap(server);
+      }
+    });
+
     sdk.events.on("mapEnd", async ({ server }) => {
-      const queued = maps.dequeueJukebox(server.id);
-      if (!queued) {
-        return;
-      }
-      try {
-        await server.chooseNextMap(queued.fileName);
-        const queuedRecord = maps.getByUid(queued.mapUid);
-        const nextOverride = queuedRecord
-          ? {
-              uid: queuedRecord.uid,
-              name: queuedRecord.name,
-              fileName: queuedRecord.fileName,
-              author: queuedRecord.author,
-              environment: queuedRecord.environment,
-              mood: queuedRecord.mood,
-              bronzeTime: queuedRecord.bronzeTime,
-              silverTime: queuedRecord.silverTime,
-              goldTime: queuedRecord.goldTime,
-              authorTime: queuedRecord.authorTime,
-              lapRace: queuedRecord.lapRace,
-              nbLaps: queuedRecord.nbLaps,
-              nbCheckpoints: queuedRecord.nbCheckpoints,
-            }
-          : null;
-        server.setNextMapOverride(nextOverride, true);
-        const t = sdk.getTheme(server.id);
-        const mapLabel = sdk.formatMap(queued.mapName, t.chat.text);
-        const playerLabel = sdk.formatPlayer(server.id, queued.requestedBy, t.chat.muted);
-        await server.sendChat(
-          `Next jukeboxed map: ${mapLabel} ${t.chat.muted}(requested by ${playerLabel}${t.chat.muted})`
-        );
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        await sdk.reportPluginError(
-          server.id,
-          "maps",
-          `Failed to queue jukebox map ${queued.mapName}: ${reason}`,
-          { level: "warn", error }
-        );
-      }
+      await announceNextMap(server);
+      await applyNextJukebox(server);
     });
 
     sdk.hud.registerDefaultLayout({
@@ -344,7 +458,7 @@ export const mapsPlugin = definePlugin({
             : undefined;
         return renderMapInfoWidget({
           mapName: map ? map.name : "No Map",
-          author: map ? resolveAuthor(runtime.id, map.author) : "-",
+          author: map ? resolveAuthor(runtime.id, map.author, map.authorNick, map.uid) : "-",
           authorTime: map && map.authorTime > 0 ? formatRaceTime(map.authorTime) : "-",
           mxWrTime,
           mxPageUrl,
@@ -373,7 +487,7 @@ export const mapsPlugin = definePlugin({
           headerTitle: "NOW PLAYING",
           icon: "map",
           mapName: map.name,
-          author: resolveAuthor(runtime.id, map.author),
+          author: resolveAuthor(runtime.id, map.author, map.authorNick, map.uid),
           authorTime: formatRaceTime(map.authorTime),
           environment: map.environment,
           isJukeboxed: false,
@@ -396,8 +510,10 @@ export const mapsPlugin = definePlugin({
         const queuedMap = firstQueued ? maps.getByUid(firstQueued.mapUid) : null;
         const upcoming = queuedMap
           ? {
+              uid: queuedMap.uid,
               name: queuedMap.name,
               author: queuedMap.author,
+              authorNick: queuedMap.authorNick,
               authorTime: queuedMap.authorTime,
               environment: queuedMap.environment,
             }
@@ -410,7 +526,7 @@ export const mapsPlugin = definePlugin({
           headerTitle: isJb ? "NEXT MAP (JUKEBOX)" : "NEXT MAP",
           icon: "arrow-right",
           mapName: upcoming.name,
-          author: resolveAuthor(runtime.id, upcoming.author),
+          author: resolveAuthor(runtime.id, upcoming.author, upcoming.authorNick, upcoming.uid),
           authorTime: formatRaceTime(upcoming.authorTime),
           environment: upcoming.environment,
           isJukeboxed: isJb,
@@ -513,6 +629,7 @@ export const mapsPlugin = definePlugin({
         requestedBy: actionCtx.login,
       });
       if (queued) {
+        await syncJukeboxHead(server);
         const playerLabel = sdk.formatPlayer(actionCtx.serverId, actionCtx.login, t.chat.text);
         const mapLabel = sdk.formatMap(map.name, t.chat.text);
         await server.sendChat(`${playerLabel} jukeboxed ${mapLabel}`);
@@ -557,12 +674,22 @@ export const mapsPlugin = definePlugin({
         await reply(`${t.chat.error}Downloaded file is not a readable GBX map.`);
         return;
       }
+      if (header.nbCheckpoints === 1) {
+        await reply(`${t.chat.error}MX #${mxId} has no checkpoints (finish only), not added.`);
+        return;
+      }
 
       const relPath = `Downloaded/mx_${mxId}.Map.Gbx`;
       try {
         const added = await server.addMapFromBytes(relPath, download.bytes);
         if (added) {
-          maps.upsertMaps([{ ...added, nameStripped: sdk.chat.stripFormatting(added.name) }]);
+          maps.upsertMaps([
+            {
+              ...added,
+              authorNick: added.authorNick ?? header.authorNick,
+              nameStripped: sdk.chat.stripFormatting(added.name),
+            },
+          ]);
           const existingUids = maps.getServerPool(server.id).map((m) => m.uid);
           if (!existingUids.includes(added.uid)) {
             maps.syncServerPool(server.id, [...existingUids, added.uid]);
@@ -579,6 +706,7 @@ export const mapsPlugin = definePlugin({
           mapName,
           requestedBy: login,
         });
+        await syncJukeboxHead(server);
 
         await broadcast(
           `${sdk.formatPlayer(serverId, login)} added ${sdk.formatMap(mapName, t.chat.text)} ${t.chat.muted}(MX #${mxId})${t.chat.text} and queued it in the jukebox.`
@@ -664,6 +792,7 @@ export const mapsPlugin = definePlugin({
         );
         const server = sdk.servers.get(cmd.serverId);
         if (server) {
+          await syncJukeboxHead(server);
           await sdk.hud.renderServer(server);
         }
       },
@@ -684,6 +813,7 @@ export const mapsPlugin = definePlugin({
         );
         const server = sdk.servers.get(cmd.serverId);
         if (server) {
+          await syncJukeboxHead(server);
           await sdk.hud.renderServer(server);
         }
       },
@@ -824,7 +954,7 @@ export const mapsPlugin = definePlugin({
           maxLengthMs,
           author,
           minAwards,
-          count: noDedi || onlyNew ? 8 : 3,
+          count: noDedi || onlyNew ? 8 : 5,
         };
         const candidates = await maniaExchange.getRandomMaps(site, opts);
         if (candidates.length === 0) {
@@ -865,7 +995,7 @@ export const mapsPlugin = definePlugin({
             }
           }
           list.push(candidate);
-          if (list.length >= 2) {
+          if (list.length >= 4) {
             break;
           }
         }
@@ -892,11 +1022,21 @@ export const mapsPlugin = definePlugin({
             lastError = `MX #${pick.mapId} has unreadable GBX header`;
             continue;
           }
+          if (header.nbCheckpoints === 1) {
+            lastError = `MX #${pick.mapId} has no checkpoints`;
+            continue;
+          }
           const relPath = `Downloaded/mx_${pick.mapId}.Map.Gbx`;
           try {
             const added = await server.addMapFromBytes(relPath, dl.bytes);
             if (added) {
-              maps.upsertMaps([{ ...added, nameStripped: sdk.chat.stripFormatting(added.name) }]);
+              maps.upsertMaps([
+                {
+                  ...added,
+                  authorNick: added.authorNick ?? header.authorNick,
+                  nameStripped: sdk.chat.stripFormatting(added.name),
+                },
+              ]);
               const existingUids = maps.getServerPool(server.id).map((m) => m.uid);
               if (!existingUids.includes(added.uid)) {
                 maps.syncServerPool(server.id, [...existingUids, added.uid]);
@@ -906,6 +1046,7 @@ export const mapsPlugin = definePlugin({
             const mapName = added?.name || header.name || pick.name;
             const fileName = added?.fileName || relPath;
             maps.enqueueJukebox(cmd.serverId, { mapUid, fileName, mapName, requestedBy: cmd.login });
+            await syncJukeboxHead(server);
             await cmd.broadcast(
               `${sdk.formatPlayer(cmd.serverId, cmd.login)} added random MX map ${sdk.formatMap(mapName, t.chat.text)} ${t.chat.muted}(MX #${pick.mapId}${env ? `, ${env}` : ""})${t.chat.text} to jukebox.`
             );
@@ -968,7 +1109,8 @@ export const mapsPlugin = definePlugin({
             continue;
           }
           const dl = await maniaExchange.downloadMap(site, item.mapId);
-          if (!dl.ok || !dl.bytes || !maps.parseGbxHeader(dl.bytes)) {
+          const packHeader = dl.ok && dl.bytes ? maps.parseGbxHeader(dl.bytes) : null;
+          if (!dl.ok || !dl.bytes || !packHeader || packHeader.nbCheckpoints === 1) {
             skippedCount++;
             continue;
           }
@@ -1044,7 +1186,7 @@ export const mapsPlugin = definePlugin({
           return;
         }
         await cmd.reply(
-          `Next map: ${sdk.formatMap(next.name, t.chat.muted)} by ${resolveAuthor(cmd.serverId, next.author)}`
+          `Next map: ${sdk.formatMap(next.name, t.chat.muted)} by ${t.chat.text}${resolveAuthor(cmd.serverId, next.author, next.authorNick, next.uid)}$z$s`
         );
       },
     });
@@ -1060,7 +1202,7 @@ export const mapsPlugin = definePlugin({
         const wr = mxWrByServer.get(cmd.serverId)?.wr;
         const mxPart = wr ? ` | ${t.chat.recordDedi}MX WR ${formatRaceTime(wr.timeMs)}` : "";
         await cmd.reply(
-          `${sdk.formatMap(map.name, t.chat.text)} ${t.chat.muted}by ${resolveAuthor(cmd.serverId, map.author)} [${map.environment || "?"}] | ${t.chat.success}AT ${formatRaceTime(map.authorTime)}${t.chat.muted} | Gold ${formatRaceTime(map.goldTime)} | CPs: ${map.nbCheckpoints}${mxPart}`
+          `${sdk.formatMap(map.name, t.chat.text)} ${t.chat.muted}by ${t.chat.text}${resolveAuthor(cmd.serverId, map.author, map.authorNick, map.uid)}$z$s ${t.chat.muted}[${map.environment || "?"}] | ${t.chat.success}AT ${formatRaceTime(map.authorTime)}${t.chat.muted} | Gold ${formatRaceTime(map.goldTime)} | CPs: ${map.nbCheckpoints}${mxPart}`
         );
       },
     });
@@ -1165,6 +1307,7 @@ export const mapsPlugin = definePlugin({
 
     sdk.chat.register({
       name: "erasethis",
+      aliases: ["trashthis"],
       adminShortcut: true,
       summary: "Remove the current map and delete its local file",
       async execute(cmd) {
@@ -1179,8 +1322,35 @@ export const mapsPlugin = definePlugin({
         await server.removeMap(map.fileName, true);
         maps.removeFromServerPool(cmd.serverId, map.uid);
         await cmd.broadcast(
-          `Admin ${sdk.formatPlayer(cmd.serverId, cmd.login)} erased ${sdk.formatMap(map.name, t.chat.text)}.`
+          `Admin ${sdk.formatPlayer(cmd.serverId, cmd.login)} trashed ${sdk.formatMap(map.name, t.chat.text)}.`
         );
+      },
+    });
+
+    sdk.chat.register({
+      name: "ts",
+      aliases: ["trashskip", "eraseskip"],
+      adminShortcut: true,
+      summary: "Erase the current map (remove + delete file) and skip it",
+      async execute(cmd) {
+        const server = sdk.servers.get(cmd.serverId);
+        const map = server?.snapshot().currentMap;
+        if (!server || !map) return;
+        const t = sdk.getTheme(cmd.serverId);
+        if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.MAP_REMOVE)) {
+          await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.MAP_REMOVE}).`);
+          return;
+        }
+        if (!sdk.hasPermission(cmd.serverId, cmd.login, PERMISSIONS.MAP_SKIP)) {
+          await cmd.reply(`${t.chat.error}Permission denied (${PERMISSIONS.MAP_SKIP}).`);
+          return;
+        }
+        await server.removeMap(map.fileName, true);
+        maps.removeFromServerPool(cmd.serverId, map.uid);
+        await cmd.broadcast(
+          `Admin ${sdk.formatPlayer(cmd.serverId, cmd.login)} trashed ${sdk.formatMap(map.name, t.chat.text)} and skipped it.`
+        );
+        await server.skipMap();
       },
     });
 
@@ -1238,6 +1408,7 @@ export const mapsPlugin = definePlugin({
             mapName: prev.mapName,
             requestedBy: cmd.login,
           });
+          await syncJukeboxHead(server);
           await cmd.broadcast(
             `Admin ${sdk.formatPlayer(cmd.serverId, cmd.login)} queued previous map ${sdk.formatMap(prev.mapName, t.chat.text)} next.`
           );
@@ -1262,6 +1433,7 @@ export const mapsPlugin = definePlugin({
           await cmd.reply(`${t.chat.muted}Previous map ${sdk.formatMap(prev.mapName, t.chat.muted)} is already in the jukebox.`);
           return;
         }
+        await syncJukeboxHead(server);
         await cmd.broadcast(
           `${sdk.formatPlayer(cmd.serverId, cmd.login)} jukeboxed previous map ${sdk.formatMap(prev.mapName, t.chat.text)}.`
         );

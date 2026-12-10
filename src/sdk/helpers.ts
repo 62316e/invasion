@@ -47,6 +47,38 @@ export function mapLapCount(map: DedicatedMapInfo | null): number {
   return map && map.lapRace ? Math.max(1, map.nbLaps) : 0;
 }
 
+export function sanitizeManiaText(input: string): string {
+  if (!input) {
+    return "";
+  }
+  const stripped = input.replace(
+    /\$\$|\$[lhp](?:\[[^\]]*\]|\[)?|\$[<>]/gi,
+    (match) => (match === "$$" ? "$$" : "")
+  );
+  let trailingDollars = 0;
+  for (let i = stripped.length - 1; i >= 0 && stripped[i] === "$"; i--) {
+    trailingDollars++;
+  }
+  const balanced = trailingDollars % 2 === 1 ? stripped.slice(0, -1) : stripped;
+  return balanced.replace(/\$\$|\$([0-9a-f]{1,2})(?![0-9a-f])/gi, (match, hex?: string) => {
+    if (match === "$$" || !hex) {
+      return match;
+    }
+    return `$${hex.padEnd(3, "0")}`;
+  });
+}
+
+export function safeDisplayName(raw: string | null | undefined, fallback: string): string {
+  const sanitized = sanitizeManiaText(raw ?? "");
+  const visible = sanitized
+    .replace(/\$\$/g, "\0")
+    .replace(/\$[0-9a-f]{3}/gi, "")
+    .replace(/\$[a-z]/gi, "")
+    .replaceAll("\0", "$")
+    .trim();
+  return visible.length > 0 ? sanitized : fallback;
+}
+
 export function selectVisibleRecords(
   allRows: readonly RecordRowView[],
   viewerLogin: string,

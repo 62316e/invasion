@@ -8,7 +8,7 @@ import type {
   XmlRpcStruct,
   XmlRpcValue,
 } from "../../contracts/index.ts";
-import type { DedimaniaRecord } from "../../sdk/index.ts";
+import { safeDisplayName, type DedimaniaRecord } from "../../sdk/index.ts";
 import type {
   DedimaniaClient,
   DedimaniaMapPayload,
@@ -131,7 +131,7 @@ function parseRecords(raw: unknown): DedimaniaRecord[] {
     }
     records.push({
       login,
-      nickName: asString(s.NickName, login),
+      nickName: safeDisplayName(asString(s.NickName, login), login),
       best,
       rank: asNumber(s.Rank, records.length + 1),
       maxRank: asNumber(s.MaxRank, 15),

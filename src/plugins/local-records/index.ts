@@ -7,6 +7,7 @@ import {
   renderRankingCard,
   renderRecordsCard,
   renderRecordsWindow,
+  safeDisplayName,
   selectVisibleRecords,
   type DedimaniaRecord,
   type MapStore,
@@ -40,7 +41,7 @@ export const localRecordsPlugin = definePlugin({
       return recs.map((r) => ({
         rank: r.rank,
         login: r.playerLogin,
-        displayName: profiles.get(r.playerLogin)?.nickname ?? r.playerLogin,
+        displayName: safeDisplayName(profiles.get(r.playerLogin)?.nickname, r.playerLogin),
         formattedTime: formatRaceTime(r.score),
         isCurrentPlayer: r.playerLogin === viewerLogin,
         rowAction: `inv:cpt:local:${r.rank}`,
@@ -71,6 +72,23 @@ export const localRecordsPlugin = definePlugin({
       await sdk.hud.openWindow(server, login, "LocalRecordsWindow", node);
     };
 
+    sdk.events.on("mapBegin", async ({ server, map }) => {
+      if (!map) {
+        return;
+      }
+      const t = sdk.getTheme(server.id);
+      const mapLabel = sdk.formatMap(map.name, t.chat.recordLocal);
+      const top = localRecords.getMapRecords(map.uid, mapLapCount(map), 1)[0];
+      if (!top) {
+        await server.sendChat(`${mapLabel} ${t.chat.recordLocal}is a new Map. Currently no record!`);
+        return;
+      }
+      const holder = sdk.formatPlayer(server.id, top.playerLogin, t.chat.recordLocal);
+      await server.sendChat(
+        `${t.chat.recordLocal}Current record on ${mapLabel} ${t.chat.recordLocal}is ${t.chat.text}${formatRaceTime(top.score)} ${t.chat.recordLocal}by ${holder}`
+      );
+    });
+
     sdk.events.on("finish", async ({ server, login, timeMs, checkpoints, map }) => {
       const nbLaps = mapLapCount(map);
       const res = localRecords.submit({
@@ -92,6 +110,10 @@ export const localRecordsPlugin = definePlugin({
         const delta = formatTimeDelta(timeMs - res.previousScore);
         await server.sendChat(
           `${playerLabel} ${t.chat.recordLocal}improved #${res.record.rank} local record: ${t.chat.text}${formatRaceTime(timeMs)} ${t.chat.success}(${delta})`
+        );
+      } else if (res.outcome === "equal") {
+        await server.sendChat(
+          `${t.chat.accent}Oops! ${playerLabel} ${t.chat.recordLocal}equaled #${res.record.rank} local record: ${t.chat.text}${formatRaceTime(timeMs)}`
         );
       }
     });
@@ -181,8 +203,8 @@ export const localRecordsPlugin = definePlugin({
           emptyLabel: "No server ranks yet",
           rows: serverRanks.map((entry) => ({
             rank: entry.rank,
-            displayName: rankProfiles.get(entry.playerLogin)?.nickname ?? entry.playerLogin,
-            formattedValue: `avg ${entry.averageRank.toFixed(1)}`,
+            displayName: safeDisplayName(rankProfiles.get(entry.playerLogin)?.nickname, entry.playerLogin),
+            formattedValue: `${entry.recordCount} recs`,
             isCurrentPlayer: entry.playerLogin === login,
           })),
           placement,
@@ -217,7 +239,7 @@ export const localRecordsPlugin = definePlugin({
         const profiles = sdk.players.getByLogins(records.map((r) => r.playerLogin));
         const summary = records
           .map((r) => {
-            const rawNick = profiles.get(r.playerLogin)?.nickname ?? r.playerLogin;
+            const rawNick = safeDisplayName(profiles.get(r.playerLogin)?.nickname, r.playerLogin);
             return `${t.chat.recordLocal}#${r.rank} ${t.chat.text}${rawNick}$z$s ${t.chat.muted}(${t.chat.text}${formatRaceTime(r.score)}${t.chat.muted})`;
           })
           .join(` ${t.chat.muted}| `);
@@ -243,7 +265,7 @@ export const localRecordsPlugin = definePlugin({
           return;
         }
         await cmd.reply(
-          `Your PB: ${t.chat.recordLocal}#${rec.rank}${t.chat.text} — ${t.chat.accent}${formatRaceTime(rec.score)} ${t.chat.muted}(avg ${formatRaceTime(rec.avgScore)}, ${rec.nbFinish} finishes)`
+          `Your PB: ${t.chat.recordLocal}#${rec.rank}${t.chat.text} — ${t.chat.accent}${formatRaceTime(rec.score)} ${t.chat.muted}(${rec.nbFinish} finishes)`
         );
       },
     });
@@ -272,8 +294,8 @@ export const localRecordsPlugin = definePlugin({
         const profiles = sdk.players.getByLogins(ranks.map((r) => r.playerLogin));
         const summary = ranks
           .map((entry) => {
-            const rawNick = profiles.get(entry.playerLogin)?.nickname ?? entry.playerLogin;
-            return `${t.chat.accent}#${entry.rank} ${t.chat.text}${rawNick}$z$s ${t.chat.muted}(avg ${entry.averageRank})`;
+            const rawNick = safeDisplayName(profiles.get(entry.playerLogin)?.nickname, entry.playerLogin);
+            return `${t.chat.accent}#${entry.rank} ${t.chat.text}${rawNick}$z$s ${t.chat.muted}(${entry.recordCount} recs)`;
           })
           .join(` ${t.chat.muted}| `);
         await cmd.reply(`${t.chat.primary}Top Ranks${t.chat.text}: ${summary}`);
@@ -313,7 +335,7 @@ export const localRecordsPlugin = definePlugin({
           return;
         }
         await cmd.reply(
-          `Your server rank: ${t.chat.primary}#${mine.rank}${t.chat.muted}/${all.length} ${t.chat.text}(avg ${t.chat.accent}${mine.averageRank}${t.chat.text}, ${mine.recordCount}/${mapLaps.size} maps)`
+          `Your server rank: ${t.chat.primary}#${mine.rank}${t.chat.muted}/${all.length} ${t.chat.text}(${mine.recordCount}/${mapLaps.size} maps)`
         );
       },
     });
@@ -341,9 +363,8 @@ export const localRecordsPlugin = definePlugin({
         const mine = all[myIdx]!;
         const ahead = all[myIdx - 1]!;
         const aheadLabel = sdk.formatPlayer(cmd.serverId, ahead.playerLogin, t.chat.text);
-        const gap = Math.max(0, Math.round((mine.averageRank - ahead.averageRank) * 100) / 100);
         await cmd.reply(
-          `Next rank: ${t.chat.accent}#${ahead.rank} ${aheadLabel} ${t.chat.muted}(avg ${ahead.averageRank}, gap ${gap})`
+          `Next rank: ${t.chat.accent}#${ahead.rank} ${aheadLabel} ${t.chat.muted}(${ahead.recordCount} recs)`
         );
       },
     });
@@ -362,7 +383,7 @@ export const localRecordsPlugin = definePlugin({
         const profiles = sdk.players.getByLogins(sums.map((s) => s.playerLogin));
         const list = sums
           .map((s) => {
-            const nick = profiles.get(s.playerLogin)?.nickname ?? s.playerLogin;
+            const nick = safeDisplayName(profiles.get(s.playerLogin)?.nickname, s.playerLogin);
             return `${t.chat.accent}#${s.rank} ${t.chat.text}${nick}$z$s ${t.chat.muted}(${t.chat.recordDedi}${s.firsts}${t.chat.muted}/${s.seconds}/${s.thirds})`;
           })
           .join(` ${t.chat.muted}| `);

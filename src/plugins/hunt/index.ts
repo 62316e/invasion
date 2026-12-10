@@ -21,21 +21,30 @@ export const huntPlugin = definePlugin({
       const currentPage = Math.max(1, Math.min(totalPages, page));
       const start = (currentPage - 1) * PAGE_SIZE;
 
-      const poolByUid = new Set((maps?.getServerPool(server.id) ?? []).map((m) => m.uid));
+      const poolList = maps?.getServerPool(server.id) ?? [];
+      const poolByUid = new Map(poolList.map((m) => [m.uid, m]));
       const queuedUids = new Set((maps?.getJukebox(server.id) ?? []).map((j) => j.mapUid));
       const currentMap = server.snapshot().currentMap;
 
-      const rows = all.slice(start, start + PAGE_SIZE).map((entry, idx) => ({
-        index: start + idx + 1,
-        uid: entry.mapUid,
-        name: entry.mapName,
-        author: entry.author,
-        authorTime: formatRaceTime(entry.authorTime),
-        isQueued: queuedUids.has(entry.mapUid),
-        inPool: poolByUid.size === 0 || poolByUid.has(entry.mapUid),
-        jukeboxAction: `inv:hunt:jb:${entry.mapUid}`,
-        removeAction: `inv:hunt:rm:${entry.mapUid}`,
-      }));
+      const rows = all.slice(start, start + PAGE_SIZE).map((entry, idx) => {
+        const poolMap = poolByUid.get(entry.mapUid) ?? maps?.getByUid(entry.mapUid) ?? null;
+        const displayAuthor =
+          poolMap?.authorNick ||
+          sdk.players.getOnlinePlayer(server.id, entry.author)?.nickname ||
+          sdk.players.getByLogin(entry.author)?.nickname ||
+          entry.author;
+        return {
+          index: start + idx + 1,
+          uid: entry.mapUid,
+          name: entry.mapName,
+          author: displayAuthor,
+          authorTime: formatRaceTime(entry.authorTime),
+          isQueued: queuedUids.has(entry.mapUid),
+          inPool: poolByUid.size === 0 || poolByUid.has(entry.mapUid),
+          jukeboxAction: `inv:hunt:jb:${entry.mapUid}`,
+          removeAction: `inv:hunt:rm:${entry.mapUid}`,
+        };
+      });
 
       const t = sdk.getTheme(server.id);
       const node = renderHuntWindow({
@@ -128,7 +137,7 @@ export const huntPlugin = definePlugin({
         mapUid: map.uid,
         mapName: map.name,
         fileName: map.fileName,
-        author: map.author,
+        author: map.authorNick || map.author,
         authorTime: map.authorTime,
       });
       const t = sdk.getTheme(actionCtx.serverId);
@@ -175,7 +184,7 @@ export const huntPlugin = definePlugin({
             mapUid: target.uid,
             mapName: target.name,
             fileName: target.fileName,
-            author: target.author,
+            author: target.authorNick || target.author,
             authorTime: target.authorTime,
           });
           if (!added) {

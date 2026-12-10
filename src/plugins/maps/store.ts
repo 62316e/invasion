@@ -57,6 +57,10 @@ const MAPS_MIGRATIONS: readonly ModuleMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_jukebox_queue_server ON jukebox_queue (server_id, priority DESC, id ASC)`,
     ],
   },
+  {
+    version: 3,
+    sql: [`ALTER TABLE maps ADD COLUMN author_nick TEXT NOT NULL DEFAULT ''`],
+  },
 ];
 
 interface MapRow extends Record<string, unknown> {
@@ -65,6 +69,7 @@ interface MapRow extends Record<string, unknown> {
   name_stripped: string;
   file_name: string;
   author: string;
+  author_nick: string;
   environment: string;
   mood: string;
   bronze_time: number;
@@ -105,6 +110,7 @@ function toRecord(row: MapRow): MapRecord {
     nameStripped: row.name_stripped,
     fileName: row.file_name,
     author: row.author,
+    authorNick: row.author_nick || undefined,
     environment: row.environment,
     mood: row.mood,
     bronzeTime: row.bronze_time,
@@ -172,15 +178,16 @@ export function createMapStore(db: DatabaseHandle): MapStore {
         for (const map of maps) {
           db.execute(
             `INSERT INTO maps (
-              uid, name, name_stripped, file_name, author, environment, mood,
+              uid, name, name_stripped, file_name, author, author_nick, environment, mood,
               bronze_time, silver_time, gold_time, author_time, copper_price,
               lap_race, nb_laps, nb_checkpoints, added_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (uid) DO UPDATE SET
               name = excluded.name,
               name_stripped = excluded.name_stripped,
               file_name = excluded.file_name,
               author = excluded.author,
+              author_nick = CASE WHEN excluded.author_nick != '' THEN excluded.author_nick ELSE maps.author_nick END,
               environment = excluded.environment,
               mood = excluded.mood,
               bronze_time = excluded.bronze_time,
@@ -197,6 +204,7 @@ export function createMapStore(db: DatabaseHandle): MapStore {
               map.nameStripped,
               map.fileName,
               map.author,
+              map.authorNick ?? "",
               map.environment,
               map.mood,
               map.bronzeTime,
@@ -229,10 +237,10 @@ export function createMapStore(db: DatabaseHandle): MapStore {
       const needle = `%${query.trim()}%`;
       const rows = db.query<MapRow>(
         `SELECT * FROM maps
-         WHERE name_stripped LIKE ? COLLATE NOCASE OR author LIKE ? COLLATE NOCASE
+         WHERE name_stripped LIKE ? COLLATE NOCASE OR author LIKE ? COLLATE NOCASE OR author_nick LIKE ? COLLATE NOCASE
          ORDER BY name_stripped COLLATE NOCASE ASC
          LIMIT ?`,
-        [needle, needle, Math.max(1, limit)]
+        [needle, needle, needle, Math.max(1, limit)]
       );
       return rows.map(toRecord);
     },

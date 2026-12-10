@@ -190,6 +190,7 @@ export function createInvasionOrchestrator(
   const sdk: PluginSdk = {
     version: INVASION_VERSION,
     replaysDir,
+    gifConfig: config.gif,
     db,
     logger,
     settings,

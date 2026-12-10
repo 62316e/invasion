@@ -14,10 +14,10 @@ export interface PersonalBestWidgetView {
 export function renderPersonalBestWidget(view: PersonalBestWidgetView): ManiaLinkNode {
   const { width, height, theme, assetsBaseUrl } = view.placement;
   const titleHex = view.accentColor.slice(0, 6);
-  const rankText = view.localRank !== null ? `#${view.localRank}` : "-";
+  const rankText = view.localRank !== null ? `${theme.chat.muted}${view.localRank}.` : `${theme.chat.muted}-`;
   const dediText =
     view.dediRank !== null
-      ? `${theme.chat.recordDedi}Dedi #${view.dediRank}`
+      ? `${theme.chat.recordDedi}Dedi ${view.dediRank}.`
       : `${theme.chat.muted}No Dedi`;
 
   return (
@@ -38,7 +38,7 @@ export function renderPersonalBestWidget(view: PersonalBestWidgetView): ManiaLin
           size={`${width - 5.2} 3.4`}
           valign="center2"
           style={BRAND_UI.fontStyle}
-          text={`${theme.chat.text}${rankText}  ${view.localTime}  ${dediText}`}
+          text={`${rankText}  ${theme.chat.text}${view.localTime}  ${dediText}`}
           textsize={BRAND_UI.bodyTextSize}
         />
         <label
@@ -47,7 +47,7 @@ export function renderPersonalBestWidget(view: PersonalBestWidgetView): ManiaLin
           size={`${width - 5.2} 3.0`}
           valign="center2"
           style={BRAND_UI.fontStyle}
-          text={`${theme.chat.muted}Avg ${theme.chat.text}${view.avgTime}  ${theme.chat.muted}(${view.finishes} fin)`}
+          text={`${theme.chat.muted}Finishes: ${theme.chat.text}${view.finishes}`}
           textsize={BRAND_UI.smallTextSize}
         />
       </RoundedCard>

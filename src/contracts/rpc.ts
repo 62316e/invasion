@@ -42,6 +42,7 @@ export interface DedicatedMapInfo {
   readonly name: string;
   readonly fileName: string;
   readonly author: string;
+  readonly authorNick?: string;
   readonly environment: string;
   readonly mood: string;
   readonly bronzeTime: number;

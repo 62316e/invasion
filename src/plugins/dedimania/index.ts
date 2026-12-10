@@ -26,7 +26,9 @@ export type { DedimaniaWrLeader, DedimaniaWrStore } from "./wr-store.ts";
 interface ServerDediState {
   readonly client: DedimaniaClient;
   readonly mapBestRuns: Map<string, DedimaniaTimeEntry>;
+  activeMapUid: string | null;
   mapBestTime: number | null;
+  hadNewDediRecord: boolean;
   capturedVReplay: Uint8Array;
   capturedGReplay: Uint8Array;
   keepaliveTimer: ReturnType<typeof setInterval> | null;
@@ -45,6 +47,48 @@ function readReplayBestTimeMs(bytes: Uint8Array): number | null {
   }
   const ms = Number.parseInt(match[1] ?? "", 10);
   return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
+function readReplayMapUid(bytes: Uint8Array): string | null {
+  if (bytes.length < 32) {
+    return null;
+  }
+  const head = Buffer.from(bytes.subarray(0, Math.min(bytes.length, 4096))).toString("latin1");
+  const match = /<map[^>]*\buid="([^"]+)"/i.exec(head);
+  return match?.[1] ? match[1] : null;
+}
+
+const SUPPORTED_DEDI_MODES = new Set(["timeattack", "rounds", "cup", "team", "laps"]);
+const ROUNDS_DEDI_MODES = new Set(["rounds", "cup", "team"]);
+
+function normalizeScriptMode(scriptName: string | undefined): string {
+  if (!scriptName || scriptName.trim().length === 0) {
+    return "";
+  }
+  return (
+    scriptName
+      .replace(/\\/g, "/")
+      .split("/")
+      .pop()
+      ?.replace(/\.script\.txt$/i, "")
+      .trim()
+      .toLowerCase() ?? ""
+  );
+}
+
+function isDedimaniaSupportedMode(scriptName: string | undefined, hasGravity?: boolean): boolean {
+  if (hasGravity) {
+    return false;
+  }
+  const normalized = normalizeScriptMode(scriptName);
+  if (!normalized) {
+    return true;
+  }
+  return SUPPORTED_DEDI_MODES.has(normalized);
+}
+
+function resolveDediGameMode(scriptName: string | undefined): "TA" | "Rounds" {
+  return ROUNDS_DEDI_MODES.has(normalizeScriptMode(scriptName)) ? "Rounds" : "TA";
 }
 
 export const dedimaniaPlugin = definePlugin({
@@ -99,7 +143,9 @@ export const dedimaniaPlugin = definePlugin({
       stateByServer.set(server.id, {
         client,
         mapBestRuns: new Map(),
+        activeMapUid: null,
         mapBestTime: null,
+        hadNewDediRecord: false,
         capturedVReplay: new Uint8Array(0),
         capturedGReplay: new Uint8Array(0),
         keepaliveTimer: null,
@@ -233,41 +279,13 @@ export const dedimaniaPlugin = definePlugin({
           nbLaps: map.nbLaps,
           authorTime: map.authorTime,
         },
-        gameMode: "TA",
+        gameMode: resolveDediGameMode(snap.scriptName),
         server: buildServerPayload(server),
         players: buildPlayersPayload(server),
       });
       wrStore.syncMapRecords(map.uid, fetched);
       if (fetched[0]) {
         wrStore.recordWr(map.uid, fetched[0].login, fetched[0].nickName, fetched[0].best);
-      }
-    };
-
-    const syncRankingsFromServer = async (server: ServerHandle, st: ServerDediState): Promise<void> => {
-      if (!server.getCurrentRankings) {
-        return;
-      }
-      const rankings = await server.getCurrentRankings();
-      for (const r of rankings) {
-        if (
-          r.bestTime <= 5000 ||
-          r.bestTime > 10800000 ||
-          r.bestCheckpoints.length === 0 ||
-          r.bestCheckpoints[r.bestCheckpoints.length - 1] !== r.bestTime
-        ) {
-          continue;
-        }
-        const existing = st.mapBestRuns.get(r.login);
-        if (!existing || r.bestTime < existing.best) {
-          st.mapBestRuns.set(r.login, {
-            login: r.login,
-            best: r.bestTime,
-            checkpoints: [...r.bestCheckpoints],
-          });
-        }
-        if (st.mapBestTime === null || r.bestTime < st.mapBestTime) {
-          st.mapBestTime = r.bestTime;
-        }
       }
     };
 
@@ -279,39 +297,27 @@ export const dedimaniaPlugin = definePlugin({
       if (!st.client.isOpen || !finishedMap) {
         return;
       }
-      await syncRankingsFromServer(server, st);
+      if (!isDedimaniaSupportedMode(server.snapshot().scriptName, server.snapshot().hasGravity)) {
+        st.mapBestRuns.clear();
+        st.mapBestTime = null;
+        st.hadNewDediRecord = false;
+        st.capturedVReplay = new Uint8Array(0);
+        st.capturedGReplay = new Uint8Array(0);
+        return;
+      }
       let submittedCount = 0;
+      const announceSaved = st.hadNewDediRecord;
       if (st.mapBestRuns.size > 0) {
         const times = [...st.mapBestRuns.values()].sort((a, b) => a.best - b.best);
         const bestEntry = times[0];
         let vReplay = st.capturedVReplay;
-        const capturedMs = readReplayBestTimeMs(vReplay);
-        const needsRefresh =
-          bestEntry !== undefined &&
-          (vReplay.length === 0 || (capturedMs !== null && capturedMs !== bestEntry.best));
-        if (bestEntry && needsRefresh) {
-          try {
-            const fresh = await server.getValidationReplay(bestEntry.login);
-            if (fresh.length > 0) {
-              vReplay = fresh;
-            }
-          } catch (error) {
-            const reason = error instanceof Error ? error.message : String(error);
-            await sdk.reportPluginError(
-              server.id,
-              "dedimania",
-              `Could not fetch validation replay for ${finishedMap.name}: ${reason}`,
-              { level: "warn", error }
-            );
-          }
+        const capturedUid = readReplayMapUid(vReplay);
+        if (capturedUid !== null && capturedUid !== finishedMap.uid) {
+          vReplay = new Uint8Array(0);
         }
-        if (vReplay.length === 0 && bestEntry) {
-          await sdk.reportPluginError(
-            server.id,
-            "dedimania",
-            `Dedimania records for ${finishedMap.name} could not be saved: server returned empty validation replay.`,
-            { level: "warn" }
-          );
+        const capturedMs = readReplayBestTimeMs(vReplay);
+        if (bestEntry && capturedMs !== null && capturedMs !== bestEntry.best) {
+          vReplay = new Uint8Array(0);
         }
         if (vReplay.length > 0) {
           submittedCount = times.length;
@@ -325,13 +331,14 @@ export const dedimaniaPlugin = definePlugin({
               nbLaps: finishedMap.nbLaps,
               authorTime: finishedMap.authorTime,
             },
-            gameMode: "TA",
+            gameMode: resolveDediGameMode(server.snapshot().scriptName),
             times,
             vReplay,
             top1GReplay: st.capturedGReplay.length > 0 ? st.capturedGReplay : undefined,
           });
           st.mapBestRuns.clear();
           st.mapBestTime = null;
+          st.hadNewDediRecord = false;
           st.capturedVReplay = new Uint8Array(0);
           st.capturedGReplay = new Uint8Array(0);
         }
@@ -343,7 +350,7 @@ export const dedimaniaPlugin = definePlugin({
           mapUid: finishedMap.uid,
           batches: flushed,
         });
-        if (submittedCount > 0) {
+        if (submittedCount > 0 && announceSaved) {
           const t = sdk.getTheme(server.id);
           await server.sendChat(
             `${t.chat.success}Dedimania saved ${submittedCount} time${submittedCount === 1 ? "" : "s"} for ${sdk.formatMap(finishedMap.name, t.chat.success)}.`
@@ -352,11 +359,19 @@ export const dedimaniaPlugin = definePlugin({
       }
     };
 
-    sdk.events.on("serverSync", async ({ server }) => {
+    sdk.events.on("serverSync", async ({ server, currentMap }) => {
       const st = stateByServer.get(server.id);
       if (!st) return;
+      const syncedUid = currentMap?.uid ?? null;
+      if (syncedUid !== st.activeMapUid) {
+        st.activeMapUid = syncedUid;
+        st.mapBestRuns.clear();
+        st.mapBestTime = null;
+        st.hadNewDediRecord = false;
+        st.capturedVReplay = new Uint8Array(0);
+        st.capturedGReplay = new Uint8Array(0);
+      }
       await refreshForCurrentMap(server, st);
-      await syncRankingsFromServer(server, st);
       if (!st.keepaliveTimer) {
         st.keepaliveTimer = setInterval(() => {
           const snap = server.snapshot();
@@ -382,7 +397,7 @@ export const dedimaniaPlugin = definePlugin({
             .updateServerPlayers({
               server: buildServerPayload(server),
               mapUid: snap.currentMap.uid,
-              gameMode: "TA",
+              gameMode: resolveDediGameMode(snap.scriptName),
               players: buildPlayersPayload(server),
             })
             .catch((error) => {
@@ -401,11 +416,13 @@ export const dedimaniaPlugin = definePlugin({
       }
     });
 
-    sdk.events.on("mapBegin", ({ server }) => {
+    sdk.events.on("mapBegin", ({ server, map }) => {
       const st = stateByServer.get(server.id);
       if (!st) return;
+      st.activeMapUid = map?.uid ?? null;
       st.mapBestRuns.clear();
       st.mapBestTime = null;
+      st.hadNewDediRecord = false;
       st.capturedVReplay = new Uint8Array(0);
       st.capturedGReplay = new Uint8Array(0);
       st.client.clearMapRecords();
@@ -441,10 +458,14 @@ export const dedimaniaPlugin = definePlugin({
       if (
         !st ||
         !st.client.isOpen ||
+        !isDedimaniaSupportedMode(server.snapshot().scriptName, server.snapshot().hasGravity) ||
         st.client.currentMapUid !== map.uid ||
         map.nbCheckpoints <= 1 ||
         timeMs <= 5000 ||
-        timeMs > 10800000
+        timeMs > 10800000 ||
+        checkpoints.length === 0 ||
+        checkpoints.some((cp) => cp <= 0) ||
+        checkpoints[checkpoints.length - 1] !== timeMs
       ) {
         return;
       }
@@ -456,7 +477,8 @@ export const dedimaniaPlugin = definePlugin({
         st.mapBestTime = timeMs;
         try {
           const replay = await server.getValidationReplay(login);
-          if (replay.length > 0) {
+          const replayUid = readReplayMapUid(replay);
+          if (replay.length > 0 && (replayUid === null || replayUid === map.uid)) {
             st.capturedVReplay = replay;
           }
         } catch (error) {
@@ -476,6 +498,7 @@ export const dedimaniaPlugin = definePlugin({
       });
 
       if (dediResult) {
+        st.hadNewDediRecord = true;
         wrStore.syncMapRecords(map.uid, st.client.getCachedRecords());
       }
       if (dediResult && dediResult.rank === 1) {
@@ -494,7 +517,12 @@ export const dedimaniaPlugin = definePlugin({
         const sortedRuns = [...st.mapBestRuns.values()].sort((a, b) => a.best - b.best);
         const topRun = sortedRuns[0];
         const replayMs = readReplayBestTimeMs(st.capturedVReplay);
-        if (topRun && (replayMs === null || replayMs === topRun.best)) {
+        const replayUid = readReplayMapUid(st.capturedVReplay);
+        if (
+          topRun &&
+          (replayMs === null || replayMs === topRun.best) &&
+          (replayUid === null || replayUid === map.uid)
+        ) {
           st.client.stagePendingTimes({
             map: {
               uid: map.uid,
@@ -505,7 +533,7 @@ export const dedimaniaPlugin = definePlugin({
               nbLaps: map.nbLaps,
               authorTime: map.authorTime,
             },
-            gameMode: "TA",
+            gameMode: resolveDediGameMode(server.snapshot().scriptName),
             times: sortedRuns,
             vReplay: st.capturedVReplay,
             top1GReplay: st.capturedGReplay.length > 0 ? st.capturedGReplay : undefined,

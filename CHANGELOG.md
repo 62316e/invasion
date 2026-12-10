@@ -2,6 +2,29 @@
 
 All notable changes to **Invasion** are documented in this file.
 
+## [0.1.42] - 2026-12-10
+
+### Added
+- **Interactive `/gif` plugin (`gifs`):** Added optional GIPHY picker window (`/gif [query|off|on]`) and bottom-center `4×4` (`512×512` RGBA PNG, 8 FPS) animated sprite overlay built with `ffmpeg` (hard 6s timeout, detached from RPC callback queue, and separate preview/sprite cache pruning), plus `Dockerfile` with `ffmpeg` included.
+- **Quick-exit plugin (`quick-exit`):** Added standalone plugin with `/rq` (rage quit announce + kick) and `/afk [msg]` (AFK announce + move to spectator).
+- **Map trash shortcuts & Admin Panel quick actions:** Added `TRASH THIS MAP` and `TRASH + SKIP` buttons to the Admin Control Panel, `//ts` (`//trashskip`, `//eraseskip`) chat command, and `//trashthis` alias for `//erasethis`.
+- **`\o` Wave Flash overlay:** Added a subtle, zero-panel center text flash (`\o`, `o/`, `\o/`) with per-player 3s cooldown and 1.5s display.
+- **Rich join/leave chat messages & map announcements:** Expanded player join/leave messages with role/admin group, country, spectator status, server rank + local record count, total playtime, and session duration; added next-map announcements on round/map end and current-record announcements on map start.
+- **Equal local record chat message & CP counter:** Added `"Oops! <player> equaled #N local record"` chat notices and a small `CP X/Y` / `FIN` counter below the Splits bar.
+
+### Changed
+- **Consistent UI rank style & button hover polish:** Unified all HUD widgets and windows (Local Records, Dedimania, Server Ranks, Personal Best, Maps, Hunt, Suggestions, Players/Stats, Splits) to use dot rank notation (`1.`, `2.`, `12.`) in muted silver/gray (`theme.muted`) for clear separation from white times, replaced confusing `"avg"` server-rank values with record counts (`N recs`) and finish counts, numbered Jukebox view entries `1, 2, 3...` in play order, and added visible accent-tinted hover highlights to UI buttons and headers.
+
+### Fixed
+- **Dedimania podium/mode replay safety & clean save notices (thanks Skorlok):** Stopped calling `GetValidationReplay` on podium / `EndMatch` / `EndMap` (only capturing on live `finish` events during race phase), gated Dedimania to standard supported modes (`TimeAttack`, `Rounds`, `Cup`, `Team`, `Laps`, skipping custom modes like `Doppler` and `S_Gravity`), added `<map uid>` + checkpoint integrity checks, and stopped pulling stale pre-restart `GetCurrentRanking` runs so Dedimania only announces saved records when a real record was set.
+- **Consistent map author display names everywhere (thanks Skorlok):** Added a binary GBX v6 Author chunk (`0x03043008`) & Info chunk (`0x03043002`) reader in `src/sdk/gbx.ts`, persisted `author_nick` in SQLite, resolved author display names consistently across Map Info, TAB Now Playing / Next Map, `/list`, `/mapinfo`, `/nextmap`, and `/hunt`, and added `$z$s` resets after map names to prevent italic/color bleed.
+- **Chat formatting sanitization & manual routing (thanks Skorlok):** Enabled `ChatEnableManualRouting` on connect (restored on stop) and sanitized nicknames and chat text across chat, widgets, windows, and records to strip unclosed `$l`/`$h`/`$p` links and `$<`/`$>` scopes, balance trailing `$`, and complete partial hex color codes.
+- **Duplicate finish false `"equaled"` notices:** Deduplicated paired `Trackmania.Event.WayPoint` + legacy `TrackMania.PlayerFinish` callbacks using socket packet arrival timestamps (`receivedAt`) before the serialized callback queue.
+- **Jukebox sync before `//skip`:** Synced `ChooseNextMap` immediately whenever the jukebox head changes (`//rmx`, `/mx add`, `/jb`, `/prev`, `//prev`, `/drop`, `mapBegin`, `phaseChange(podium)`) while still dequeuing cleanly on `EndMap`.
+- **ValleyCar-only `//rmx` & no-checkpoint map filtering:** Restricted `//rmx` to match the environment's native vehicle (`vehicle=3` / `ValleyCar` on Valley), rejected finish-only (`nbCheckpoints === 1`) maps on `//rmx`, `/mx add`, and `//addpack`, and auto-skipped finish-only maps on `mapBegin`.
+- **Global chat & Manialink RPC error handling:** Wrapped command and Manialink dispatch in `try/catch` so dedicated server RPC faults reply cleanly to the caller in chat.
+- **Openplanet `Invasion Replays` (`0.1.1`) timeout crash:** Fixed `Main.as` calling `req.ResponseCode()` on timed-out HTTP requests before checking `req.Finished()`, preventing script exceptions during transient server hiccups, and rebuilt `scripts/openplanet/invasion-replays.op`.
+
 ## [0.1.41] - 2026-12-10
 
 ### Added

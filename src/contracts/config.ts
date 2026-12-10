@@ -34,11 +34,17 @@ export interface BackupConfig {
   readonly retain?: number;
 }
 
+export interface GifConfig {
+  readonly apiKey: string;
+  readonly cooldownSec?: number;
+}
+
 export interface InvasionConfig {
   readonly databasePath: string;
   readonly servers: readonly ServerConfig[];
   readonly statusHttp?: StatusHttpConfig;
   readonly backup?: BackupConfig;
+  readonly gif?: GifConfig;
   readonly plugins?: readonly string[];
   readonly disabledPlugins?: readonly string[];
   readonly superAdmins?: readonly string[];

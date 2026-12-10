@@ -34,8 +34,8 @@ export const BRAND_UI = {
   cardOpacity: 0.48,
   windowOpacity: 0.58,
   headerOpacity: 0.56,
-  buttonOpacity: 0.56,
-  buttonActiveOpacity: 0.82,
+  buttonOpacity: 0.64,
+  buttonActiveOpacity: 0.88,
   railWidth: 46,
   tableRowHeight: 4.6,
   tableSelectedRowHeight: 5.0,
@@ -68,6 +68,47 @@ function opacityToAlphaHex(opacity: number): string {
   return Math.round(clamped * 255)
     .toString(16)
     .padStart(2, "0");
+}
+
+function mixHexColors(hexA: string, hexB: string, ratioB: number): string {
+  const a = hexA.replace(/^#/, "").padEnd(6, "0").slice(0, 6);
+  const b = hexB.replace(/^#/, "").padEnd(6, "0").slice(0, 6);
+  const t = Math.max(0, Math.min(1, ratioB));
+  const mix = (idx: number): string => {
+    const va = Number.parseInt(a.slice(idx, idx + 2), 16) || 0;
+    const vb = Number.parseInt(b.slice(idx, idx + 2), 16) || 0;
+    return Math.round(va + (vb - va) * t)
+      .toString(16)
+      .padStart(2, "0");
+  };
+  return `${mix(0)}${mix(2)}${mix(4)}`;
+}
+
+function hexToManiaVec3(hex: string): string {
+  const h = hex.replace(/^#/, "").padEnd(6, "0").slice(0, 6);
+  const r = ((Number.parseInt(h.slice(0, 2), 16) || 0) / 255).toFixed(3);
+  const g = ((Number.parseInt(h.slice(2, 4), 16) || 0) / 255).toFixed(3);
+  const b = ((Number.parseInt(h.slice(4, 6), 16) || 0) / 255).toFixed(3);
+  return `<${r}, ${g}, ${b}>`;
+}
+
+export function buildButtonHoverEvents(theme: ResolvedTheme): string {
+  const baseVec = hexToManiaVec3(theme.hex.surfaceAlt);
+  const hoverVec = hexToManiaVec3(mixHexColors(theme.hex.surfaceAlt, theme.hex.accent, 0.52));
+  const baseOp = BRAND_UI.buttonOpacity.toFixed(2);
+  return `
+    foreach (Event in PendingEvents) {
+      if (Event.Control != Null && Event.Control.HasClass("inv_btn")) {
+        declare CMlQuad BtnQuad <=> (Event.Control as CMlQuad);
+        if (Event.Type == CMlScriptEvent::Type::MouseOver) {
+          if (BtnQuad != Null) BtnQuad.Colorize = ${hoverVec};
+          AnimMgr.Add(Event.Control, "<quad opacity='0.98' />", 90, CAnimManager::EAnimManagerEasing::QuadOut);
+        } else if (Event.Type == CMlScriptEvent::Type::MouseOut) {
+          if (BtnQuad != Null) BtnQuad.Colorize = ${baseVec};
+          AnimMgr.Add(Event.Control, "<quad opacity='${baseOp}' />", 110, CAnimManager::EAnimManagerEasing::QuadOut);
+        }
+      }
+    }`;
 }
 
 export function BrandIcon(props: {
@@ -247,13 +288,14 @@ export function RoundedHeader(props: {
   return (
     <frame pos={`${inset} ${-inset}`} z-index={1}>
       <quad
+        class={action ? "inv_btn" : undefined}
         pos="0 0"
         z-index={0}
         size={`${innerW} ${innerH}`}
         style={BRAND_UI.surfaceStyle}
         substyle={BRAND_UI.surfaceSubstyle}
-        colorize={theme.hex.surface}
-        opacity={BRAND_UI.headerOpacity}
+        colorize={action ? theme.hex.surfaceAlt : theme.hex.surface}
+        opacity={action ? BRAND_UI.buttonOpacity : BRAND_UI.headerOpacity}
         action={action}
         scriptevents={action ? 1 : undefined}
       />
@@ -330,7 +372,7 @@ export function ActionButton(props: {
         size={`${width} ${height}`}
         style={BRAND_UI.surfaceStyle}
         substyle={BRAND_UI.surfaceSubstyle}
-        colorize={theme.hex.surface}
+        colorize={active ? mixHexColors(theme.hex.surfaceAlt, theme.hex.accent, 0.38) : theme.hex.surfaceAlt}
         opacity={active ? BRAND_UI.buttonActiveOpacity : BRAND_UI.buttonOpacity}
         action={action}
         url={url}

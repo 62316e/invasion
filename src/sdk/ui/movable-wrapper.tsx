@@ -1,4 +1,5 @@
-import type { ManiaLinkChild, ManiaLinkNode, WidgetPlacement } from "../../contracts/index.ts";
+import type { ManiaLinkChild, ManiaLinkNode, ResolvedTheme, WidgetPlacement } from "../../contracts/index.ts";
+import { buildButtonHoverEvents } from "./primitives.tsx";
 
 function buildDragScript(saveAction: string): string {
   return `
@@ -54,7 +55,8 @@ function buildHudAnimScript(
   posY: number,
   animId: string,
   animEpoch: number,
-  animateEntrance: boolean
+  animateEntrance: boolean,
+  theme: ResolvedTheme
 ): string {
   const safeId = animId.replace(/[^a-zA-Z0-9_]/g, "_");
   const startX = posX < -40 ? posX - 9 : posX > 40 ? posX + 9 : posX;
@@ -100,16 +102,7 @@ main() {${entranceBlock}
       }
       if (GlowOp < 0.004) GlowOp = 0.;
       Glow.Opacity = GlowOp;
-    }
-    foreach (Event in PendingEvents) {
-      if (Event.Control != Null && Event.Control.HasClass("inv_btn")) {
-        if (Event.Type == CMlScriptEvent::Type::MouseOver) {
-          AnimMgr.Add(Event.Control, "<quad opacity='0.95' />", 100, CAnimManager::EAnimManagerEasing::QuadOut);
-        } else if (Event.Type == CMlScriptEvent::Type::MouseOut) {
-          AnimMgr.Add(Event.Control, "<quad opacity='0.56' />", 120, CAnimManager::EAnimManagerEasing::QuadOut);
-        }
-      }
-    }
+    }${buildButtonHoverEvents(theme)}
   }
 }
 `;
@@ -155,7 +148,7 @@ export function MovableFrame(props: {
           <script>{buildDragScript(saveActionOrEmpty(savePositionAction))}</script>
         </>
       ) : !hasCustomScript ? (
-        <script>{buildHudAnimScript(posX, posY, savePositionAction || "hud", animEpoch, !isScorestable && !disableEntrance)}</script>
+        <script>{buildHudAnimScript(posX, posY, savePositionAction || "hud", animEpoch, !isScorestable && !disableEntrance, theme)}</script>
       ) : null}
     </frame>
   );

@@ -59,6 +59,7 @@ export interface GbxMapHeader {
   readonly uid: string;
   readonly name: string;
   readonly author: string;
+  readonly authorNick?: string;
   readonly environment: string;
   readonly mood: string;
   readonly bronzeTime: number;

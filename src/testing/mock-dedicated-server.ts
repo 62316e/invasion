@@ -264,6 +264,7 @@ export class MockDedicatedServer {
         }
       );
     });
+    this.handlers.set("ChatEnableManualRouting", () => true);
     this.handlers.set("ChatSendServerMessage", () => true);
     this.handlers.set("ChatSendServerMessageToLogin", () => true);
     this.handlers.set("SendDisplayManialinkPage", () => true);

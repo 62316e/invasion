@@ -2,19 +2,54 @@ import type { ThemeToken } from "../../contracts/index.ts";
 import { PERMISSIONS } from "../../modules/admin-groups/index.ts";
 import {
   definePlugin,
+  formatPlaytime,
   formatSecondsClock,
   mapLapCount,
   type LocalRecordStore,
+  type MapStore,
   type VoteManager,
 } from "../../sdk/index.ts";
+
+function extractCountry(rawNation: string | undefined): string {
+  if (!rawNation) {
+    return "";
+  }
+  const parts = rawNation
+    .split("|")
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0 && p.toLowerCase() !== "world");
+  if (parts.length >= 2) {
+    return parts[1] ?? "";
+  }
+  return parts[0] ?? "";
+}
 
 export const adminPlugin = definePlugin({
   name: "admin",
   setup(sdk) {
     const infoTimers = new Map<string, ReturnType<typeof setInterval>>();
     const infoCursors = new Map<string, number>();
+    const sessionJoinAt = new Map<string, number>();
+
+    const resolveRoleLabel = (serverId: string, login: string): string => {
+      const groups = sdk.adminGroups.getPlayerGroups(serverId, login);
+      const firstGroup = groups[0]?.name;
+      if (firstGroup) {
+        return firstGroup.charAt(0).toUpperCase() + firstGroup.slice(1);
+      }
+      if (sdk.hasPermission(serverId, login, "*")) {
+        return "MasterAdmin";
+      }
+      return "Player";
+    };
 
     sdk.events.on("serverSync", ({ server }) => {
+      for (const online of sdk.players.getOnline(server.id)) {
+        const key = `${server.id}:${online.login}`;
+        if (!sessionJoinAt.has(key)) {
+          sessionJoinAt.set(key, online.connectedAt || Math.floor(Date.now() / 1000));
+        }
+      }
       const existing = infoTimers.get(server.id);
       if (existing) {
         clearInterval(existing);
@@ -78,21 +113,67 @@ export const adminPlugin = definePlugin({
       }
     });
 
-    sdk.events.on("playerConnect", async ({ server, login, isSpectator }) => {
+    sdk.events.on("playerConnect", async ({ server, login, nation, isSpectator }) => {
+      sessionJoinAt.set(`${server.id}:${login}`, Math.floor(Date.now() / 1000));
       const announce = sdk.settings.getEffective<boolean>(server.id, "chat", "joinLeave", true);
       if (!announce) return;
       const t = sdk.getTheme(server.id);
+      const stored = sdk.players.getByLogin(login);
+      const roleLabel = resolveRoleLabel(server.id, login);
       const playerLabel = sdk.formatPlayer(server.id, login, t.chat.muted);
-      const role = isSpectator ? " (spectator)" : "";
-      await server.sendChat(`${playerLabel} ${t.chat.success}joined${t.chat.muted}${role}.`);
+      const country = extractCountry(nation || stored?.nation);
+      const fromPart = country ? ` ${t.chat.muted}from ${t.chat.text}${country}` : "";
+      const specPart = isSpectator ? ` ${t.chat.muted}(Spectator)` : "";
+
+      const extras: string[] = [];
+      const localRecs = sdk.services.get<LocalRecordStore>("local-records");
+      const mapsSvc = sdk.services.get<MapStore>("maps");
+      if (localRecs) {
+        const recCount = localRecs.getPlayerRecordCount(login);
+        let rankPart = "";
+        if (mapsSvc && recCount > 0) {
+          const mapLaps = new Map<string, number>();
+          for (const m of mapsSvc.getServerPool(server.id)) {
+            mapLaps.set(m.uid, mapLapCount(m));
+          }
+          const rankings = localRecs.getServerRankings(mapLaps, 500);
+          const entry = rankings.find((r) => r.playerLogin === login);
+          if (entry) {
+            rankPart = `Rank ${t.chat.recordLocal}#${entry.rank}${t.chat.muted} `;
+          }
+        }
+        if (recCount > 0) {
+          extras.push(`${rankPart}(${t.chat.accent}${recCount}${t.chat.muted} rec${recCount === 1 ? "" : "s"})`);
+        }
+      }
+      if (stored && stored.timePlayed > 0) {
+        extras.push(`Playtime: ${t.chat.text}${formatPlaytime(stored.timePlayed)}`);
+      }
+      const extraSuffix = extras.length > 0 ? ` ${t.chat.muted}| ${extras.join(` ${t.chat.muted}| `)}` : "";
+
+      await server.sendChat(
+        `${t.chat.accent}${roleLabel} ${playerLabel} ${t.chat.muted}(${t.chat.text}${login}${t.chat.muted})${fromPart} ${t.chat.success}joined!${specPart}${extraSuffix}`
+      );
     });
 
     sdk.events.on("playerDisconnect", async ({ server, login }) => {
+      const joinKey = `${server.id}:${login}`;
+      const joinedAt = sessionJoinAt.get(joinKey);
+      sessionJoinAt.delete(joinKey);
       const announce = sdk.settings.getEffective<boolean>(server.id, "chat", "joinLeave", true);
       if (!announce) return;
       const t = sdk.getTheme(server.id);
+      const stored = sdk.players.getByLogin(login);
+      const roleLabel = resolveRoleLabel(server.id, login);
       const playerLabel = sdk.formatPlayer(server.id, login, t.chat.muted);
-      await server.sendChat(`${playerLabel} ${t.chat.muted}left the server.`);
+      const country = extractCountry(stored?.nation);
+      const fromPart = country ? ` ${t.chat.muted}from ${t.chat.text}${country}` : "";
+      const sessionSec = joinedAt ? Math.max(0, Math.floor(Date.now() / 1000) - joinedAt) : 0;
+      const sessionPart =
+        sessionSec > 0 ? ` ${t.chat.muted}| Session: ${t.chat.text}${formatPlaytime(sessionSec)}` : "";
+      await server.sendChat(
+        `${t.chat.accent}${roleLabel} ${playerLabel} ${t.chat.muted}(${t.chat.text}${login}${t.chat.muted})${fromPart} ${t.chat.muted}left!${sessionPart}`
+      );
     });
 
     sdk.manialink.registerAction("inv:win:close", async (actionCtx) => {

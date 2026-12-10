@@ -5,6 +5,7 @@ import { chatlogPlugin } from "./chatlog/index.ts";
 import { dedimaniaPlugin } from "./dedimania/index.ts";
 import { donationsPlugin } from "./donations/index.ts";
 import { ghostsPlugin } from "./ghosts/index.ts";
+import { gifsPlugin } from "./gifs/index.ts";
 import { huntPlugin } from "./hunt/index.ts";
 import { idleKickPlugin } from "./idle-kick/index.ts";
 import { karmaPlugin } from "./karma/index.ts";
@@ -14,6 +15,7 @@ import { mapSuggestionPlugin } from "./map-suggestion/index.ts";
 import { mapsPlugin } from "./maps/index.ts";
 import { menuPlugin } from "./menu/index.ts";
 import { playtimePlugin } from "./playtime/index.ts";
+import { quickExitPlugin } from "./quick-exit/index.ts";
 import { serverInfoPlugin } from "./server-info/index.ts";
 import { splitsPlugin } from "./splits/index.ts";
 import { votesPlugin } from "./votes/index.ts";
@@ -26,6 +28,7 @@ export const BUILTIN_PLUGINS: readonly SdkPlugin[] = [
   karmaPlugin,
   splitsPlugin,
   ghostsPlugin,
+  gifsPlugin,
   votesPlugin,
   donationsPlugin,
   playtimePlugin,
@@ -33,6 +36,7 @@ export const BUILTIN_PLUGINS: readonly SdkPlugin[] = [
   huntPlugin,
   chatlogPlugin,
   idleKickPlugin,
+  quickExitPlugin,
   mapSuggestionPlugin,
   menuPlugin,
   adminPlugin,

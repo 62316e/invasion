@@ -2,6 +2,7 @@ import { PERMISSIONS } from "../../modules/admin-groups/index.ts";
 import {
   definePlugin,
   formatPlaytime,
+  safeDisplayName,
   type DonationStore,
   type LocalRecordStore,
   type MapStore,
@@ -269,6 +270,8 @@ export const menuPlugin = definePlugin({
         { label: "MAPS & JUKEBOX", colorHex: t.hex.mapAccent, action: "inv:win:maps:1" },
         { label: "SKIP MAP", colorHex: t.hex.warning, action: "inv:menu:act:skip" },
         { label: "RESTART MAP", colorHex: t.hex.info, action: "inv:menu:act:res" },
+        { label: "TRASH THIS MAP", colorHex: t.hex.error, action: "inv:menu:act:trash" },
+        { label: "TRASH + SKIP", colorHex: t.hex.error, action: "inv:menu:act:trashskip" },
         { label: "EXTEND +5 MIN", colorHex: t.hex.success, action: "inv:menu:act:extend5" },
         { label: "PASS / CANCEL VOTE", colorHex: t.hex.success, action: "inv:menu:act:pass" },
         {
@@ -334,8 +337,8 @@ export const menuPlugin = definePlugin({
             accentHex: t.hex.primary,
             rows: ranks.map((r) => ({
               rank: r.rank,
-              value: `avg ${r.averageRank.toFixed(1)}`,
-              name: rankProfiles.get(r.playerLogin)?.nickname ?? r.playerLogin,
+              value: `${r.recordCount} recs`,
+              name: safeDisplayName(rankProfiles.get(r.playerLogin)?.nickname, r.playerLogin),
             })),
           },
           {
@@ -344,7 +347,7 @@ export const menuPlugin = definePlugin({
             rows: playtime.map((p, idx) => ({
               rank: idx + 1,
               value: formatPlaytime(p.timePlayed),
-              name: p.nickname,
+              name: safeDisplayName(p.nickname, p.login),
             })),
           },
           {
@@ -353,7 +356,7 @@ export const menuPlugin = definePlugin({
             rows: donors.map((d) => ({
               rank: d.rank,
               value: `${d.totalAmount} P`,
-              name: donorProfiles.get(d.playerLogin)?.nickname ?? d.playerLogin,
+              name: safeDisplayName(donorProfiles.get(d.playerLogin)?.nickname, d.playerLogin),
             })),
           },
         ],
@@ -687,6 +690,27 @@ export const menuPlugin = definePlugin({
         await sdk.hud.closeWindow(server, actionCtx.login);
         await server.sendChat(`Admin ${adminTag} restarted the map.`);
         await server.restartMap();
+        return;
+      }
+      if ((act === "trash" || act === "trashskip") && canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.MAP_REMOVE)) {
+        const map = server.snapshot().currentMap;
+        if (!map) {
+          await server.sendChatToLogin(actionCtx.login, `${t.chat.warning}No active map to trash.`);
+          return;
+        }
+        if (act === "trashskip" && !canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.MAP_SKIP)) {
+          await server.sendChatToLogin(actionCtx.login, `${t.chat.error}Permission denied (${PERMISSIONS.MAP_SKIP}).`);
+          return;
+        }
+        await sdk.hud.closeWindow(server, actionCtx.login);
+        await server.removeMap(map.fileName, true);
+        sdk.services.get<MapStore>("maps")?.removeFromServerPool(actionCtx.serverId, map.uid);
+        if (act === "trashskip") {
+          await server.sendChat(`Admin ${adminTag} trashed ${sdk.formatMap(map.name, t.chat.text)} and skipped it.`);
+          await server.skipMap();
+        } else {
+          await server.sendChat(`Admin ${adminTag} trashed ${sdk.formatMap(map.name, t.chat.text)}.`);
+        }
         return;
       }
       if (act === "extend5" && canAdmin(actionCtx.serverId, actionCtx.login, PERMISSIONS.MAP_EXTEND)) {

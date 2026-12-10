@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type {
   BackupConfig,
   DedimaniaServerConfig,
+  GifConfig,
   InvasionConfig,
   ServerConfig,
   StatusHttpConfig,
@@ -107,6 +108,22 @@ function parseBackupConfig(raw: unknown): BackupConfig | undefined {
   return { enabled, dir, intervalHours, retain };
 }
 
+function parseGifConfig(raw: unknown): GifConfig | undefined {
+  if (raw === undefined || raw === null) {
+    return undefined;
+  }
+  const obj = assertRecord(raw, "gif");
+  const apiKey = typeof obj.apiKey === "string" ? obj.apiKey.trim() : "";
+  if (!apiKey) {
+    return undefined;
+  }
+  const cooldownSec =
+    typeof obj.cooldownSec === "number" && Number.isFinite(obj.cooldownSec) && obj.cooldownSec >= 0
+      ? obj.cooldownSec
+      : undefined;
+  return { apiKey, cooldownSec };
+}
+
 export function loadConfigFromJson(jsonText: string): InvasionConfig {
   const root = assertRecord(JSON.parse(jsonText), "config");
   const databasePath = assertString(root.databasePath, "databasePath");
@@ -126,11 +143,12 @@ export function loadConfigFromJson(jsonText: string): InvasionConfig {
 
   const statusHttp = parseStatusHttpConfig(root.statusHttp);
   const backup = parseBackupConfig(root.backup);
+  const gif = parseGifConfig(root.gif);
   const plugins = parseStringArray(root.plugins);
   const disabledPlugins = parseStringArray(root.disabledPlugins);
   const superAdmins = parseStringArray(root.superAdmins);
   const chatPrefix = typeof root.chatPrefix === "string" ? root.chatPrefix : undefined;
-  return { databasePath, servers, statusHttp, backup, plugins, disabledPlugins, superAdmins, chatPrefix };
+  return { databasePath, servers, statusHttp, backup, gif, plugins, disabledPlugins, superAdmins, chatPrefix };
 }
 
 export function loadConfigFile(filePath: string): InvasionConfig {

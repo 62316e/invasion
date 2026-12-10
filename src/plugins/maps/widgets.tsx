@@ -1,5 +1,5 @@
 import type { ManiaLinkNode, ResolvedTheme, WidgetPlacement } from "../../contracts/index.ts";
-import { ActionButton, BRAND_UI, MovableFrame, RoundedCard, RoundedHeader } from "../../sdk/index.ts";
+import { ActionButton, BRAND_UI, buildButtonHoverEvents, MovableFrame, RoundedCard, RoundedHeader } from "../../sdk/index.ts";
 
 export interface MapInfoWidgetView {
   readonly mapName: string;
@@ -57,12 +57,67 @@ export interface MapsWindowView {
   readonly nextAction?: string;
 }
 
+function buildMapInfoScript(posX: number, posY: number, animEpoch: number, theme: ResolvedTheme): string {
+  const startX = posX < -40 ? posX - 9 : posX > 40 ? posX + 9 : posX;
+  const mutedCode = theme.chat.muted;
+  const textCode = theme.chat.text;
+  return `
+#RequireContext CTmMlScriptIngame
+
+main() {
+  declare CMlFrame Root <=> (Page.GetFirstChild("root") as CMlFrame);
+  declare Integer InvHudEpoch_map_info for LocalUser = -1;
+  if (Root != Null && InvHudEpoch_map_info != ${animEpoch}) {
+    Root.RelativePosition_V3 = <${startX.toFixed(2)}, ${posY.toFixed(2)}>;
+    AnimMgr.Add(Root, "<frame pos='${posX.toFixed(2)} ${posY.toFixed(2)}' />", 240, CAnimManager::EAnimManagerEasing::CubicOut);
+  }
+  InvHudEpoch_map_info = ${animEpoch};
+  declare CMlLabel AuthorLabel <=> (Page.GetFirstChild("inv_map_author") as CMlLabel);
+  declare CMlFrame GlowClip <=> (Page.GetFirstChild("inv_glow_clip") as CMlFrame);
+  declare CMlQuad Glow <=> (Page.GetFirstChild("inv_glow") as CMlQuad);
+  declare Real GlowOp = 0.;
+  declare Text LastAuthor = "";
+  while (True) {
+    yield;
+    if (AuthorLabel != Null && Map != Null && Map.AuthorNickName != "" && Map.AuthorNickName != LastAuthor) {
+      LastAuthor = Map.AuthorNickName;
+      AuthorLabel.SetText("${mutedCode}by ${textCode}" ^ Map.AuthorNickName);
+    }
+    if (GlowClip != Null && Glow != Null) {
+      declare Real W = GlowClip.ClipWindowSize.X;
+      declare Real H = GlowClip.ClipWindowSize.Y;
+      if (W <= 0.) W = GlowClip.Size.X;
+      if (H <= 0.) H = GlowClip.Size.Y;
+      declare Real RelX = MouseX - GlowClip.AbsolutePosition_V3.X;
+      declare Real RelY = MouseY - GlowClip.AbsolutePosition_V3.Y;
+      declare Boolean Inside = W > 0. && H > 0. && RelX >= -2. && RelX <= W + 2. && RelY <= 2. && RelY >= -(H + 2.);
+      if (Inside) {
+        declare Real TargetX = RelX;
+        if (TargetX < 2.) TargetX = 2.;
+        if (TargetX > W - 2.) TargetX = W - 2.;
+        declare Real TargetY = RelY;
+        if (TargetY > -2.) TargetY = -2.;
+        if (TargetY < -(H - 2.)) TargetY = -(H - 2.);
+        declare Vec2 Cur = Glow.RelativePosition_V3;
+        Glow.RelativePosition_V3 = <Cur.X + (TargetX - Cur.X) * 0.25, Cur.Y + (TargetY - Cur.Y) * 0.25>;
+        GlowOp += (0.20 - GlowOp) * 0.20;
+      } else {
+        GlowOp += (0. - GlowOp) * 0.16;
+      }
+      if (GlowOp < 0.004) GlowOp = 0.;
+      Glow.Opacity = GlowOp;
+    }${buildButtonHoverEvents(theme)}
+  }
+}
+`;
+}
+
 export function renderMapInfoWidget(view: MapInfoWidgetView): ManiaLinkNode {
-  const { width, height, theme, assetsBaseUrl } = view.placement;
+  const { posX, posY, width, height, theme, assetsBaseUrl, moveMode, animEpoch = 1 } = view.placement;
   const titleHex = view.accentColor.slice(0, 6);
 
   return (
-    <MovableFrame placement={view.placement}>
+    <MovableFrame placement={view.placement} hasCustomScript>
       <RoundedCard width={width} height={height} theme={theme} assetsBaseUrl={assetsBaseUrl} action={view.openMapsAction}>
         <RoundedHeader
           width={width}
@@ -75,6 +130,7 @@ export function renderMapInfoWidget(view: MapInfoWidgetView): ManiaLinkNode {
           action={view.openMapsAction}
         />
         <label
+          id="inv_map_author"
           pos="2.6 -9.8"
           z-index={2}
           size={`${width - 5.2} 3.4`}
@@ -103,7 +159,7 @@ export function renderMapInfoWidget(view: MapInfoWidgetView): ManiaLinkNode {
             size={`${(width - 4.0) / 2} 4.0`}
             halign="right"
             bgcolor={`${theme.hex.surface}00`}
-            bgcolorfocus={`${theme.hex.info}33`}
+            bgcolorfocus={`${theme.hex.info}55`}
             url={view.mxPageUrl}
           />
         ) : null}
@@ -122,6 +178,7 @@ export function renderMapInfoWidget(view: MapInfoWidgetView): ManiaLinkNode {
           textsize={BRAND_UI.bodyTextSize}
         />
       </RoundedCard>
+      {moveMode ? null : <script>{buildMapInfoScript(posX, posY, animEpoch, theme)}</script>}
     </MovableFrame>
   );
 }
@@ -149,7 +206,7 @@ export function renderNextMapWidget(view: NextMapWidgetView): ManiaLinkNode {
           size={`${width - 5.6} 3.6`}
           valign="center2"
           style={BRAND_UI.fontStyle}
-          text={`${theme.chat.text}${view.mapName}  ${theme.chat.muted}by ${theme.chat.text}${view.author}`}
+          text={`${theme.chat.text}${view.mapName}$z$s  ${theme.chat.muted}by ${theme.chat.text}${view.author}`}
           textsize={BRAND_UI.bodyTextSize}
         />
         <label
@@ -384,7 +441,7 @@ export function renderMapsWindow(view: MapsWindowView): ManiaLinkNode {
                   halign="right"
                   valign="center2"
                   style={BRAND_UI.fontStyle}
-                  text={`${theme.chat.text}${row.index}.`}
+                  text={`${theme.chat.muted}${row.index}.`}
                   textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
@@ -403,7 +460,7 @@ export function renderMapsWindow(view: MapsWindowView): ManiaLinkNode {
                   size="24 4.0"
                   valign="center2"
                   style={BRAND_UI.fontStyle}
-                  text={`${theme.chat.muted}${row.author}`}
+                  text={`${theme.chat.text}${row.author}`}
                   textsize={BRAND_UI.bodyTextSize}
                 />
                 <label

@@ -6,12 +6,13 @@ import type {
   ManiaLinkPageSpec,
   PlayerStore,
   PluginWidgetDescriptor,
+  ResolvedTheme,
   SettingsStore,
   ThemeProvider,
   WidgetDefaultLayout,
   WidgetPlacement,
 } from "../contracts/index.ts";
-import type { ServerHandle } from "../sdk/index.ts";
+import { buildButtonHoverEvents, type ServerHandle } from "../sdk/index.ts";
 import { resolveServerTheme } from "./formatting.ts";
 
 export interface HudControllerDeps {
@@ -42,7 +43,7 @@ const WINDOW_PAGE_ID = "inv_window";
 const SPLITS_WIDGET_ID = "splits";
 const SPLITS_PAGE_ID = "inv_widget_splits";
 
-const buildModalAnimScript = (animateEntrance: boolean): string => {
+const buildModalAnimScript = (animateEntrance: boolean, resolvedTheme: ResolvedTheme): string => {
   const entranceBlock = animateEntrance
     ? `
   declare CMlFrame ModalRoot <=> (Page.GetFirstChild("inv_modal_root") as CMlFrame);
@@ -82,16 +83,7 @@ main() {${entranceBlock}
       }
       if (GlowOp < 0.004) GlowOp = 0.;
       Glow.Opacity = GlowOp;
-    }
-    foreach (Event in PendingEvents) {
-      if (Event.Control != Null && Event.Control.HasClass("inv_btn")) {
-        if (Event.Type == CMlScriptEvent::Type::MouseOver) {
-          AnimMgr.Add(Event.Control, "<quad opacity='0.95' />", 100, CAnimManager::EAnimManagerEasing::QuadOut);
-        } else if (Event.Type == CMlScriptEvent::Type::MouseOut) {
-          AnimMgr.Add(Event.Control, "<quad opacity='0.56' />", 120, CAnimManager::EAnimManagerEasing::QuadOut);
-        }
-      }
-    }
+    }${buildButtonHoverEvents(resolvedTheme)}
   }
 }
 `;
@@ -247,6 +239,7 @@ export function createHudController(deps: HudControllerDeps): HudController {
     if (!contentChanged) {
       return;
     }
+    const resolvedTheme = resolveServerTheme(settings, theme, server.id);
     const animatedNode: ManiaLinkNode = {
       kind: "fragment",
       children: [
@@ -260,7 +253,7 @@ export function createHudController(deps: HudControllerDeps): HudController {
           kind: "element",
           tag: "script",
           props: {},
-          children: [buildModalAnimScript(shouldAnimate)],
+          children: [buildModalAnimScript(shouldAnimate, resolvedTheme)],
         },
       ],
     };

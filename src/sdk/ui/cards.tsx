@@ -82,7 +82,7 @@ export function renderRecordsCard(view: RecordsWidgetView): ManiaLinkNode {
                       z-index={0}
                       size={`${width - 3.6} ${selectedRowH}`}
                       bgcolor={row.isCurrentPlayer ? view.highlightColor : `${theme.hex.surface}00`}
-                      bgcolorfocus={row.rowAction ? `${theme.hex.accent}33` : undefined}
+                      bgcolorfocus={row.rowAction ? `${theme.hex.accent}55` : undefined}
                       action={row.rowAction}
                     />
                   ) : null}
@@ -93,7 +93,7 @@ export function renderRecordsCard(view: RecordsWidgetView): ManiaLinkNode {
                     halign="right"
                     valign="center2"
                     style={BRAND_UI.fontStyle}
-                    text={`${theme.chat.text}${row.rank}.`}
+                    text={`${theme.chat.muted}${row.rank}.`}
                     textsize={BRAND_UI.bodyTextSize}
                   />
                   <label
@@ -179,7 +179,7 @@ export function renderRankingCard(view: PodiumRankingWidgetView): ManiaLinkNode 
                   halign="right"
                   valign="center2"
                   style={BRAND_UI.fontStyle}
-                  text={`${theme.chat.text}${row.rank}.`}
+                  text={`${theme.chat.muted}${row.rank}.`}
                   textsize={BRAND_UI.bodyTextSize}
                 />
                 <label
@@ -274,7 +274,7 @@ export function renderRecordsWindow(view: RecordsWindowView): ManiaLinkNode {
                   z-index={0}
                   size={`${row.ghostAction ? w - 24.4 : w - 5.2} ${selectedRowH}`}
                   bgcolor={row.isCurrentPlayer ? view.highlightColor : `${theme.hex.surface}00`}
-                  bgcolorfocus={row.rowAction ? `${theme.hex.accent}33` : undefined}
+                  bgcolorfocus={row.rowAction ? `${theme.hex.accent}55` : undefined}
                   action={row.rowAction}
                 />
               ) : null}
@@ -285,7 +285,7 @@ export function renderRecordsWindow(view: RecordsWindowView): ManiaLinkNode {
                 halign="right"
                 valign="center2"
                 style={BRAND_UI.fontStyle}
-                text={`${theme.chat.text}${row.rank}.`}
+                text={`${theme.chat.muted}${row.rank}.`}
                 textsize={BRAND_UI.bodyTextSize}
               />
               <label

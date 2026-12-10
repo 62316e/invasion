@@ -1,3 +1,5 @@
+export { extractGbxAuthorNick, extractGbxMapInfo, findGbxAuthorChunk, parseGbxAuthorChunk } from "./gbx.ts";
+export type { GbxChunkRange, GbxMapInfoChunk } from "./gbx.ts";
 export {
   formatClockNow,
   formatPlaytime,
@@ -5,6 +7,8 @@ export {
   formatSecondsClock,
   formatTimeDelta,
   mapLapCount,
+  safeDisplayName,
+  sanitizeManiaText,
   selectVisibleRecords,
 } from "./helpers.ts";
 export type {
@@ -62,6 +66,7 @@ export {
   ActionButton,
   BRAND_UI,
   BrandIcon,
+  buildButtonHoverEvents,
   MovableFrame,
   renderRankingCard,
   renderRecordsCard,

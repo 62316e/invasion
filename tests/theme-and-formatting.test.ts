@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createLogger } from "../src/modules/logger/index.ts";
 import { createThemeProvider, DARK_PALETTE } from "../src/modules/theme/index.ts";
 import { createInvasionOrchestrator } from "../src/orchestrator/index.ts";
+import { safeDisplayName, sanitizeManiaText } from "../src/sdk/index.ts";
 import { MockDedicatedServer } from "../src/testing/mock-dedicated-server.ts";
 import { INVASION_VERSION } from "../src/version.ts";
 
@@ -115,5 +116,15 @@ describe("version boot announcement, player nickname formatting, and /theme comm
       await orchestrator.stop();
       await server.stop();
     }
+  });
+
+  test("sanitizes unclosed link and scope codes in nicknames without stripping normal colors", () => {
+    expect(safeDisplayName("$l[$z$<$l[$z$<$l[$z", "skorlok")).toBe("skorlok");
+    expect(safeDisplayName("$l[http://evil.test]Click$l", "alice")).toBe("Click");
+    expect(safeDisplayName("$00F>!$f00MAD$00f!<$fff/$069lanman", "lanman")).toBe("$00F>!$f00MAD$00f!<$fff/$069lanman");
+    expect(sanitizeManiaText("Nick$")).toBe("Nick");
+    expect(sanitizeManiaText("Nick$$")).toBe("Nick$$");
+    expect(sanitizeManiaText("Nick$f")).toBe("Nick$f00");
+    expect(sanitizeManiaText("Nick$f1")).toBe("Nick$f10");
   });
 });

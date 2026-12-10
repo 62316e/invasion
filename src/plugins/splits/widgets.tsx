@@ -76,7 +76,7 @@ export function renderBestCheckpointsWidget(view: BestCheckpointsWidgetView): Ma
                 halign="right"
                 valign="center2"
                 style={BRAND_UI.fontStyle}
-                text={`${theme.chat.text}${item.index}.`}
+                text={`${theme.chat.muted}${item.index}.`}
                 textsize={BRAND_UI.bodyTextSize}
               />
               <label
@@ -168,6 +168,8 @@ main() {
   declare CMlFrame Panel <=> (Page.GetFirstChild("splits_panel") as CMlFrame);
   declare CMlQuad BgQuad <=> (Page.GetFirstChild("splits_bg") as CMlQuad);
   declare CMlLabel MainLabel <=> (Page.GetFirstChild("splits_target") as CMlLabel);
+  declare CMlLabel CpLabel <=> (Page.GetFirstChild("splits_cp") as CMlLabel);
+  declare Integer TotalCps = ${Math.max(0, view.totalCheckpoints - 1)};
   declare Integer[] TargetCps = ${targetArr};
   declare Integer[] CurRunCps = Integer[];
   declare Integer[] PrevRunCps = Integer[];
@@ -212,6 +214,15 @@ main() {
 
     if (Panel != Null) {
       Panel.Show();
+    }
+    if (CpLabel != Null) {
+      if (TotalCps > 0 && Count > TotalCps) {
+        CpLabel.Value = "$sFIN";
+      } else if (TotalCps > 0) {
+        CpLabel.Value = "$sCP " ^ Count ^ "/" ^ TotalCps;
+      } else {
+        CpLabel.Value = "$sCP " ^ Count;
+      }
     }
 
     if (HasServerTarget || HasPrevTarget) {
@@ -268,6 +279,18 @@ export function renderSplitsWidget(view: SplitsWidgetView): ManiaLinkNode {
           textcolor={theme.hex.text}
           textsize={3.0}
           textfont="OswaldMono"
+        />
+        <label
+          id="splits_cp"
+          pos={`${width / 2} ${-halfH - 0.6}`}
+          z-index={2}
+          size={`${width} 2.8`}
+          halign="center"
+          valign="top"
+          style={BRAND_UI.fontStyle}
+          text={view.totalCheckpoints > 1 ? `$sCP 0/${view.totalCheckpoints - 1}` : "$sCP 0"}
+          textcolor={theme.hex.muted}
+          textsize={BRAND_UI.smallTextSize}
         />
       </frame>
       {view.placement.moveMode ? null : <script>{buildSplitsScript(view)}</script>}

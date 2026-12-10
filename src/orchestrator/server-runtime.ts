@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import type {
   ChatRouter,
@@ -15,7 +15,16 @@ import type {
 } from "../contracts/index.ts";
 import { createGbxRpcClient } from "../modules/gbx-rpc/index.ts";
 import { createMatchStateMachine } from "../modules/match-state/index.ts";
-import type { ExtendLimitResult, PluginEventBus, ServerHandle, ServerSnapshot } from "../sdk/index.ts";
+import {
+  extractGbxAuthorNick,
+  extractGbxMapInfo,
+  safeDisplayName,
+  sanitizeManiaText,
+  type ExtendLimitResult,
+  type PluginEventBus,
+  type ServerHandle,
+  type ServerSnapshot,
+} from "../sdk/index.ts";
 import { INVASION_VERSION } from "../version.ts";
 import { resolveServerTheme } from "./formatting.ts";
 
@@ -97,19 +106,104 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
   let serverVersion = "";
   let serverBuild = "";
   let titleId = "";
+  let scriptName = "";
+  let hasGravity = false;
   let serverPath = "World|Europe";
   let isDedicated = true;
   let serverPlayerId = 0;
+  let manualChatRouting = false;
   let currentMap: DedicatedMapInfo | null = null;
   let nextMap: DedicatedMapInfo | null = null;
   let nextMapIsJukeboxed = false;
+  let mapsDir = "";
   let initialTimeLimit: number | null = null;
   let initialPointsLimit: number | null = null;
   let limitExtended = false;
 
+  interface GbxFileInfo {
+    readonly authorNick: string;
+    readonly nbCheckpoints: number;
+    readonly nbLaps: number;
+  }
+  const gbxInfoByFile = new Map<string, GbxFileInfo>();
   const checkpointsByLogin = new Map<string, number[]>();
-  const lastFinishKeyByLogin = new Map<string, { score: number; at: number }>();
+  const lastFinishKeyByLogin = new Map<
+    string,
+    { mapUid: string; score: number; receivedAt: number; source: "waypoint" | "legacy" }
+  >();
   const commandTimestampsByLogin = new Map<string, number[]>();
+
+  const normalizeMapFileKey = (fileName: string): string => fileName.replaceAll("\\", "/").replace(/^\/+/, "");
+
+  const readGbxFileInfo = (bytes: Uint8Array): GbxFileInfo => {
+    const info = extractGbxMapInfo(bytes);
+    return {
+      authorNick: extractGbxAuthorNick(bytes),
+      nbCheckpoints: info?.nbCheckpoints ?? 0,
+      nbLaps: info?.nbLaps ?? 0,
+    };
+  };
+
+  const resolveGbxFileInfo = (fileName: string): GbxFileInfo | undefined => {
+    const key = normalizeMapFileKey(fileName);
+    if (!key) {
+      return undefined;
+    }
+    const cached = gbxInfoByFile.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+    if (!mapsDir || key.includes("..") || key.includes("\0")) {
+      return undefined;
+    }
+    let fd: number | null = null;
+    try {
+      const baseDir = existsSync(mapsDir) ? realpathSync(mapsDir) : resolve(mapsDir);
+      const prefix = baseDir.endsWith(sep) ? baseDir : `${baseDir}${sep}`;
+      const candidate = resolve(baseDir, key);
+      if (!candidate.startsWith(prefix) || !existsSync(candidate)) {
+        return undefined;
+      }
+      fd = openSync(candidate, "r");
+      const prelude = new Uint8Array(17);
+      if (readSync(fd, prelude, 0, 17, 0) < 17) {
+        return undefined;
+      }
+      const headerSize = new DataView(prelude.buffer).getUint32(13, true);
+      const toRead = Math.min(17 + headerSize, 1024 * 1024);
+      const headerBuf = new Uint8Array(toRead);
+      const headerRead = readSync(fd, headerBuf, 0, toRead, 0);
+      const info = readGbxFileInfo(headerBuf.subarray(0, headerRead));
+      gbxInfoByFile.set(key, info);
+      return info;
+    } catch (error) {
+      logger.debug("GBX header read skipped", { fileName: key, error: String(error) });
+      return undefined;
+    } finally {
+      if (fd !== null) {
+        try {
+          closeSync(fd);
+        } catch (closeErr) {
+          logger.debug("GBX file descriptor close failed", { error: String(closeErr) });
+        }
+      }
+    }
+  };
+
+  const enrichMapInfo = (
+    raw: unknown,
+    fallbackAuthorNick?: string
+  ): (DedicatedMapInfo & { copperPrice: number }) | null => {
+    const parsed = parseMapInfo(raw);
+    if (!parsed) {
+      return null;
+    }
+    const fileInfo = resolveGbxFileInfo(parsed.fileName);
+    const authorNick = fallbackAuthorNick || fileInfo?.authorNick || undefined;
+    const nbCheckpoints =
+      parsed.nbCheckpoints > 0 ? parsed.nbCheckpoints : fileInfo && fileInfo.nbCheckpoints > 0 ? fileInfo.nbCheckpoints : parsed.nbCheckpoints;
+    return { ...parsed, nbCheckpoints, ...(authorNick ? { authorNick } : {}) };
+  };
 
   const matchState = createMatchStateMachine("disconnected");
   matchState.onTransition((tr) => {
@@ -195,9 +289,21 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
       }
     }
     try {
+      const rawScript = await rpc.call("GetScriptName");
+      if (typeof rawScript === "object" && rawScript !== null && !Array.isArray(rawScript)) {
+        const s = rawScript as XmlRpcStruct;
+        scriptName = asString(s.CurrentValue) || asString(s.NextValue) || "";
+      } else if (typeof rawScript === "string") {
+        scriptName = rawScript;
+      }
+    } catch (error) {
+      logger.debug("GetScriptName failed during sync", { error: String(error) });
+    }
+    try {
       const raw = await rpc.call("GetModeScriptSettings");
       if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
         const ms = raw as XmlRpcStruct;
+        hasGravity = "S_Gravity" in ms && ms.S_Gravity !== 0 && ms.S_Gravity !== false;
         if (!limitExtended) {
           initialTimeLimit = typeof ms.S_TimeLimit === "number" ? ms.S_TimeLimit : null;
           initialPointsLimit = typeof ms.S_PointsLimit === "number" ? ms.S_PointsLimit : null;
@@ -243,7 +349,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
 
   const refreshNextMapInfo = async (): Promise<void> => {
     try {
-      nextMap = parseMapInfo(await rpc.call("GetNextMapInfo"));
+      nextMap = enrichMapInfo(await rpc.call("GetNextMapInfo"));
       nextMapIsJukeboxed = false;
     } catch (error) {
       logger.warn("GetNextMapInfo failed", { error: String(error) });
@@ -268,6 +374,14 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
           await sendChat(`${t.chat.warning}v${INVASION_VERSION}${t.chat.text} stopping.`);
         } catch (error) {
           logger.error("Failed to send stop chat notification", { error: String(error) });
+        }
+        if (manualChatRouting) {
+          try {
+            await rpc.call("ChatEnableManualRouting", false);
+          } catch (error) {
+            logger.debug("ChatEnableManualRouting(false) on stop failed", { error: String(error) });
+          }
+          manualChatRouting = false;
         }
         await applyCustomUiProperties(false);
         if (onHudShutdown) {
@@ -294,6 +408,8 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         serverBuild,
         serverPath,
         titleId,
+        scriptName: scriptName || undefined,
+        hasGravity,
         mxSite: titleId.toLowerCase().startsWith("sm") ? "sm" : "tm",
         state: rpc.state,
         phase: matchState.phase,
@@ -505,8 +621,15 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
       await rpc.call("AddMap", relativePath);
       await runtime.saveMatchSettings();
 
+      const extractedInfo = readGbxFileInfo(bytes);
+      gbxInfoByFile.set(normalizeMapFileKey(relativePath), extractedInfo);
+
       try {
-        return parseMapInfo(await rpc.call("GetMapInfo", relativePath));
+        const info = enrichMapInfo(await rpc.call("GetMapInfo", relativePath), extractedInfo.authorNick || undefined);
+        if (info) {
+          gbxInfoByFile.set(normalizeMapFileKey(info.fileName), extractedInfo);
+        }
+        return info;
       } catch (error) {
         logger.warn("GetMapInfo failed after AddMap", { relativePath, error: String(error) });
         return null;
@@ -692,7 +815,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
       await rpc.call("UnIgnore", login);
     },
 
-    async forceSpectator(login: string, mode: 0 | 1 | 2 = 1): Promise<void> {
+    async forceSpectator(login: string, mode: 0 | 1 | 2 | 3 = 1): Promise<void> {
       await rpc.call("ForceSpectator", login, mode);
     },
 
@@ -849,6 +972,14 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         logger.warn("ModeScript callback enable failed", { error: String(error) });
       }
 
+      try {
+        await rpc.call("ChatEnableManualRouting", true, false);
+        manualChatRouting = true;
+      } catch (error) {
+        manualChatRouting = false;
+        logger.debug("ChatEnableManualRouting(true) skipped", { error: String(error) });
+      }
+
       if (typeof sysInfo === "object" && sysInfo !== null && !Array.isArray(sysInfo)) {
         const info = sysInfo as XmlRpcStruct;
         const login = asString(info.ServerLogin);
@@ -902,9 +1033,18 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         });
       }
 
+      try {
+        const rawMapsDir = asString(await rpc.call("GetMapsDirectory"));
+        if (rawMapsDir.length > 0) {
+          mapsDir = rawMapsDir;
+        }
+      } catch (error) {
+        logger.debug("GetMapsDirectory failed during sync", { error: String(error) });
+      }
+
       await syncModeScriptLimits();
 
-      const parsedCurrentMap = parseMapInfo(rawMap);
+      const parsedCurrentMap = enrichMapInfo(rawMap);
       currentMap = parsedCurrentMap;
       matchState.dispatch("server_synced");
       nextMap = null;
@@ -915,7 +1055,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
       const mapList: (DedicatedMapInfo & { copperPrice: number })[] = [];
       if (Array.isArray(rawMaps)) {
         for (const item of rawMaps) {
-          const parsed = parseMapInfo(item);
+          const parsed = enrichMapInfo(item);
           if (parsed) {
             mapList.push(parsed);
           }
@@ -983,17 +1123,31 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
     }
   };
 
-  const handleFinish = async (login: string, timeMs: number, checkpoints: readonly number[]): Promise<void> => {
+  const handleFinish = async (
+    login: string,
+    timeMs: number,
+    checkpoints: readonly number[],
+    receivedAt: number,
+    source: "waypoint" | "legacy"
+  ): Promise<void> => {
     if (!currentMap || timeMs <= 0 || timeMs >= 8388608) {
       return;
     }
 
-    const nowMs = Date.now();
     const prev = lastFinishKeyByLogin.get(login);
-    if (prev && prev.score === timeMs && nowMs - prev.at < 500) {
+    const dedupWindowMs =
+      prev && prev.source !== source
+        ? Math.max(2000, Math.min(Math.max(0, timeMs - 200), 15000))
+        : Math.max(500, Math.min(Math.max(0, timeMs - 200), 3000));
+    if (
+      prev &&
+      prev.mapUid === currentMap.uid &&
+      prev.score === timeMs &&
+      Math.abs(receivedAt - prev.receivedAt) < dedupWindowMs
+    ) {
       return;
     }
-    lastFinishKeyByLogin.set(login, { score: timeMs, at: nowMs });
+    lastFinishKeyByLogin.set(login, { mapUid: currentMap.uid, score: timeMs, receivedAt, source });
 
     const normalizedCps = checkpoints.length > 0 ? [...checkpoints] : [timeMs];
     if (normalizedCps[normalizedCps.length - 1] !== timeMs) {
@@ -1055,7 +1209,11 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
     }
   };
 
-  const handleModeScriptCallback = async (name: string, args: readonly unknown[]): Promise<void> => {
+  const handleModeScriptCallback = async (
+    name: string,
+    args: readonly unknown[],
+    receivedAt: number
+  ): Promise<void> => {
     const lowered = name.toLowerCase();
     if (lowered === "maniaplanet.podium_start" || lowered === "libxmlrpc_endmatch") {
       await enterPodiumPhase("podium_start");
@@ -1114,11 +1272,11 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
     }
 
     if (isEndRace && raceTime > 0) {
-      await handleFinish(login, raceTime, rawRaceCps);
+      await handleFinish(login, raceTime, rawRaceCps, receivedAt, "waypoint");
     }
   };
 
-  const handleCallback = async (callback: DedicatedCallback): Promise<void> => {
+  const handleCallback = async (callback: DedicatedCallback, receivedAt: number): Promise<void> => {
     switch (callback.method) {
       case "ManiaPlanet.PlayerConnect": {
         const login = asString(callback.params[0]);
@@ -1133,6 +1291,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
           const nickname = onlinePlayer?.nickname ?? login;
           players.trackOffline(config.id, login);
           checkpointsByLogin.delete(login);
+          lastFinishKeyByLogin.delete(login);
           await events.emit("playerDisconnect", { server: runtime, login, nickname });
           if (onHudRefresh) {
             await onHudRefresh(config.id);
@@ -1160,12 +1319,13 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         break;
       }
       case "ManiaPlanet.BeginMap": {
-        const parsed = parseMapInfo(callback.params[0]);
+        const parsed = enrichMapInfo(callback.params[0]);
         currentMap = parsed;
         nextMap = null;
         nextMapIsJukeboxed = false;
         matchState.dispatch("begin_map");
         checkpointsByLogin.clear();
+        lastFinishKeyByLogin.clear();
         await restoreExtendedLimitIfNeeded();
         await syncModeScriptLimits();
         await refreshNextMapInfo();
@@ -1200,9 +1360,10 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         break;
       }
       case "ManiaPlanet.EndMap": {
-        const parsed = parseMapInfo(callback.params[0]);
+        const parsed = enrichMapInfo(callback.params[0]);
         const finished = currentMap && (!parsed || parsed.uid === currentMap.uid) ? currentMap : parsed;
         const transition = matchState.dispatch("end_map");
+        lastFinishKeyByLogin.clear();
         players.flushAllPlayTime(config.id);
         await restoreExtendedLimitIfNeeded();
         nextMap = null;
@@ -1253,7 +1414,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         const timeMs = asNumber(callback.params[2]);
         if (login && timeMs > 0) {
           const cps = checkpointsByLogin.get(login) ?? [];
-          await handleFinish(login, timeMs, cps);
+          await handleFinish(login, timeMs, cps, receivedAt, "legacy");
           checkpointsByLogin.delete(login);
         } else if (login && timeMs === 0) {
           checkpointsByLogin.delete(login);
@@ -1263,7 +1424,7 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
       case "ManiaPlanet.ModeScriptCallbackArray": {
         const cbName = asString(callback.params[0]);
         const cbParams = Array.isArray(callback.params[1]) ? callback.params[1] : [];
-        await handleModeScriptCallback(cbName, cbParams);
+        await handleModeScriptCallback(cbName, cbParams, receivedAt);
         break;
       }
       case "ManiaPlanet.PlayerManialinkPageAnswer": {
@@ -1283,12 +1444,23 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
             }
           }
         }
-        await manialink.dispatchAction({
-          serverId: config.id,
-          login,
-          action: answer,
-          entries,
-        });
+        try {
+          await manialink.dispatchAction({
+            serverId: config.id,
+            login,
+            action: answer,
+            entries,
+          });
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          logger.error("Manialink action failed", { login, action: answer, error: reason });
+          const t = currentTheme();
+          try {
+            await sendChatToLogin(login, `${t.chat.error}Action failed: ${reason}`);
+          } catch (replyErr) {
+            logger.debug("Failed to notify player of Manialink action error", { login, error: String(replyErr) });
+          }
+        }
         break;
       }
       case "ManiaPlanet.PlayerChat": {
@@ -1315,13 +1487,26 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
           recent.push(nowMs);
           commandTimestampsByLogin.set(login, recent);
         }
-        const handled = await chat.dispatch({
-          serverId: config.id,
-          login,
-          rawText: normalizedText,
-          reply: (message) => sendChatToLogin(login, message),
-          broadcast: (message) => sendChat(message),
-        });
+        let handled = false;
+        try {
+          handled = await chat.dispatch({
+            serverId: config.id,
+            login,
+            rawText: normalizedText,
+            reply: (message) => sendChatToLogin(login, message),
+            broadcast: (message) => sendChat(message),
+          });
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          logger.error("Chat command failed", { login, text, error: reason });
+          const t = currentTheme();
+          try {
+            await sendChatToLogin(login, `${t.chat.error}Command failed: ${reason}`);
+          } catch (replyErr) {
+            logger.debug("Failed to notify player of chat command error", { login, error: String(replyErr) });
+          }
+          break;
+        }
         if (handled) {
           logger.info("Executed chat command", { login, text });
         } else {
@@ -1334,6 +1519,21 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
               `${t.chat.warning}Unknown command ${t.chat.accent}/${safeCmd}${t.chat.warning}. Type ${t.chat.accent}/help${t.chat.warning} for available commands.`
             );
             logger.info("Unknown chat command", { login, command: safeCmd });
+          } else if (manualChatRouting) {
+            const t = currentTheme();
+            const rawNick = players.getOnlinePlayer(config.id, login)?.nickname ?? players.getByLogin(login)?.nickname ?? login;
+            const cleanNick = safeDisplayName(rawNick, login);
+            const cleanText = sanitizeManiaText(text);
+            if (cleanText.trim().length > 0) {
+              try {
+                await rpc.call(
+                  "ChatSendServerMessage",
+                  `${t.chat.muted}[${t.chat.text}$<${cleanNick}$z$s$>${t.chat.muted}] ${t.chat.text}${cleanText}`
+                );
+              } catch (routeErr) {
+                logger.warn("Manual chat routing send failed", { login, error: String(routeErr) });
+              }
+            }
           }
         }
         break;
@@ -1357,13 +1557,15 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
     } else if (state === "disconnected" || state === "stopped") {
       matchState.dispatch("disconnected");
       players.flushAllPlayTime(config.id);
+      players.syncOnline(config.id, []);
     }
   });
 
   let callbackQueue: Promise<void> = Promise.resolve();
   rpc.onCallback((callback) => {
+    const receivedAt = Date.now();
     callbackQueue = callbackQueue
-      .then(() => handleCallback(callback))
+      .then(() => handleCallback(callback, receivedAt))
       .catch((error) => {
         logger.error("Unhandled callback error", { method: callback.method, error: String(error) });
       });

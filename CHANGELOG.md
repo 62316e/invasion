@@ -2,6 +2,12 @@
 
 All notable changes to **Invasion** are documented in this file.
 
+## [0.1.43] - 2026-12-10
+
+### Fixed
+- **Preserve next map when removing/trashing the active map (`//ts`, `TRASH + SKIP`, `//trashthis`, `//removethis`):** Captured the intended next map before `RemoveMap` and explicitly called `ChooseNextMap` afterward in `server-runtime.ts` so the dedicated server's playlist index shift never skips over the announced next map.
+- **Malformed HTTP scanner requests in `status-http`:** Guarded `new URL(req.url, "http://localhost")` in `src/modules/status-http/server.ts` so requests missing a `Host` header return `400 Bad Request` cleanly instead of logging unhandled `TypeError` stack traces.
+
 ## [0.1.42] - 2026-12-10
 
 ### Added

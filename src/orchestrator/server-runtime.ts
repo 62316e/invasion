@@ -640,7 +640,26 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
       if (!fileName || fileName.includes("..") || fileName.includes("\0")) {
         return false;
       }
+      const targetKey = normalizeMapFileKey(fileName);
+      const removingCurrent = currentMap !== null && normalizeMapFileKey(currentMap.fileName) === targetKey;
+      const intendedNextFile =
+        removingCurrent && nextMap !== null && normalizeMapFileKey(nextMap.fileName) !== targetKey
+          ? nextMap.fileName
+          : null;
       await rpc.call("RemoveMap", fileName);
+      if (intendedNextFile) {
+        try {
+          await rpc.call("ChooseNextMap", intendedNextFile);
+        } catch (error) {
+          logger.debug("ChooseNextMap after removing current map skipped", {
+            intendedNextFile,
+            error: String(error),
+          });
+        }
+      }
+      if (!nextMapIsJukeboxed) {
+        await refreshNextMapInfo();
+      }
       if (eraseFile) {
         try {
           const mapsDir = asString(await rpc.call("GetMapsDirectory"));

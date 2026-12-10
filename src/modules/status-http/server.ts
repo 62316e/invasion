@@ -51,7 +51,13 @@ export function startStatusHttpServer(options: StartStatusHttpOptions): StatusHt
     hostname: host,
     port: requestedPort,
     async fetch(req, srv) {
-      const url = new URL(req.url);
+      let url: URL;
+      try {
+        url = new URL(req.url, "http://localhost");
+      } catch (error) {
+        void error;
+        return new Response("Bad Request", { status: 400 });
+      }
       if (url.pathname === "/health") {
         const snap = options.getSnapshot();
         const connected = snap.servers.filter((s) => s.state === "connected").length;

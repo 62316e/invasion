@@ -8,6 +8,7 @@ import {
   type ManiaExchangeClient,
   type MapRatingStore,
   type MxRandomOptions,
+  type MxSite,
   type MxWorldRecord,
   type ServerHandle,
 } from "../../sdk/index.ts";
@@ -52,15 +53,15 @@ export const mapsPlugin = definePlugin({
     sdk.services.provide("maps", maps);
     sdk.services.provide("mania-exchange", maniaExchange);
 
-    const mxWrByServer = new Map<string, { mapUid: string; wr: MxWorldRecord | null }>();
+    const mxWrByServer = new Map<string, { mapUid: string; mapId: number | null; site: MxSite; wr: MxWorldRecord | null }>();
 
     const refreshMxWr = (server: ServerHandle, mapUid: string | null): void => {
       if (!mapUid) {
         mxWrByServer.delete(server.id);
         return;
       }
-      mxWrByServer.set(server.id, { mapUid, wr: null });
       const site = server.snapshot().mxSite;
+      mxWrByServer.set(server.id, { mapUid, mapId: null, site, wr: null });
       void maniaExchange
         .getMapByUid(site, mapUid)
         .then(async (info) => {
@@ -71,10 +72,8 @@ export const mapsPlugin = definePlugin({
           if (server.snapshot().currentMap?.uid !== mapUid) {
             return;
           }
-          mxWrByServer.set(server.id, { mapUid, wr });
-          if (wr) {
-            await sdk.hud.renderServer(server);
-          }
+          mxWrByServer.set(server.id, { mapUid, mapId: info.mapId, site, wr });
+          await sdk.hud.renderServer(server);
         })
         .catch((error) => {
           sdk.logger.debug("MX world record lookup failed", { serverId: server.id, mapUid, error: String(error) });
@@ -337,11 +336,16 @@ export const mapsPlugin = definePlugin({
           map && cachedWr && cachedWr.mapUid === map.uid && cachedWr.wr
             ? formatRaceTime(cachedWr.wr.timeMs)
             : undefined;
+        const mxPageUrl =
+          map && cachedWr && cachedWr.mapUid === map.uid && cachedWr.mapId
+            ? `https://${cachedWr.site}.mania.exchange/maps/${cachedWr.mapId}`
+            : undefined;
         return renderMapInfoWidget({
           mapName: map ? map.name : "No Map",
           author: map ? resolveAuthor(runtime.id, map.author) : "-",
           authorTime: map && map.authorTime > 0 ? formatRaceTime(map.authorTime) : "-",
           mxWrTime,
+          mxPageUrl,
           environment: map ? map.environment : "",
           accentColor: sdk.theme.withAlpha(theme.hex.mapAccent, "dd"),
           openMapsAction: "inv:win:maps:1",

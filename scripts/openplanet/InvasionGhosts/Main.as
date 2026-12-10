@@ -4,8 +4,8 @@ bool S_Enabled = true;
 [Setting category="General" name="Invasion API Base URL"]
 string S_ApiBaseUrl = "http://srv4.skorlok.com:8080";
 
-[Setting category="General" name="Auto-load best ghost (Dedi #1 / MX WR / Local #1) on map change"]
-bool S_AutoLoadBest = true;
+[Setting category="General" name="Auto-load best ghost on map change"]
+bool S_AutoLoadBest = false;
 
 [Setting category="General" name="Poll interval (ms)" min=1000 max=10000]
 uint S_PollIntervalMs = 2000;
@@ -14,13 +14,11 @@ uint S_PollIntervalMs = 2000;
 bool S_ShowOverlay = false;
 
 string g_lastMapUid = "";
-int g_lastHandledSeq = -1;
+string g_lastHandledReqKey = "";
 bool g_autoLoadedForMap = false;
 string g_activeLabel = "";
 string g_activeUrl = "";
 string g_statusText = "Idle";
-string g_dedi1Url = "";
-string g_dedi1Label = "";
 string g_mxWrUrl = "";
 string g_mxWrLabel = "";
 string g_local1Url = "";
@@ -30,8 +28,11 @@ bool g_forcePoll = false;
 string g_pendingUrl = "";
 string g_pendingLabel = "";
 bool g_pendingClear = false;
-MwId g_activeGhostId = MwId();
-bool g_hasActiveGhost = false;
+uint g_downloadCounter = 0;
+
+#if MP4
+CGameCtnGhost@ g_activeGhost = null;
+#endif
 
 string TrimTrailingSlash(const string &in url) {
     string outUrl = url.Trim();
@@ -59,15 +60,22 @@ int GetIntField(Json::Value@ obj, const string &in key, int fallback = -1) {
 
 #if MP4
 string GetLocalLogin(CTrackMania@ app) {
-    if (app is null || app.LocalPlayerInfo is null) return "";
-    return string(app.LocalPlayerInfo.Login);
+    if (app is null || app.Network is null) return "";
+    auto net = cast<CTrackManiaNetwork>(app.Network);
+    if (net !is null && net.PlayerInfo !is null) {
+        return string(net.PlayerInfo.Login);
+    }
+    if (app.Network.ClientManiaAppPlayground !is null && app.Network.ClientManiaAppPlayground.LocalUser !is null) {
+        return string(app.Network.ClientManiaAppPlayground.LocalUser.Login);
+    }
+    return "";
 }
 
 string GetServerLogin(CTrackMania@ app) {
-    if (app is null) return "";
-    auto net = cast<CTrackManiaNetwork>(app.Network);
-    if (net is null || net.ServerInfo is null) return "";
-    return string(net.ServerInfo.ServerLogin);
+    if (app is null || app.Network is null || app.Network.ServerInfo is null) return "";
+    auto srv = cast<CGameCtnNetServerInfo>(app.Network.ServerInfo);
+    if (srv is null) return "";
+    return string(srv.ServerLogin);
 }
 
 string GetCurrentMapUid(CTrackMania@ app) {
@@ -76,17 +84,17 @@ string GetCurrentMapUid(CTrackMania@ app) {
 }
 
 void ClearActiveGhost(CTrackMania@ app) {
-    if (app !is null && app.Network !is null && app.Network.ClientManiaAppPlayground !is null) {
-        auto cmap = app.Network.ClientManiaAppPlayground;
-        if (cmap.GhostMgr !is null) {
-            if (g_hasActiveGhost) {
-                cmap.GhostMgr.Ghost_Remove(g_activeGhostId);
-            } else {
-                cmap.GhostMgr.Ghost_RemoveAll();
+    if (app !is null && g_activeGhost !is null) {
+        auto race = cast<CTrackManiaRace>(app.CurrentPlayground);
+        if (race !is null) {
+            for (int i = int(race.RaceGhosts.Length) - 1; i >= 0; i--) {
+                if (race.RaceGhosts[i] is g_activeGhost) {
+                    race.RaceGhosts.Remove(uint(i));
+                }
             }
         }
     }
-    g_hasActiveGhost = false;
+    @g_activeGhost = null;
     g_activeLabel = "";
     g_activeUrl = "";
     g_statusText = "Ghost cleared";
@@ -94,15 +102,15 @@ void ClearActiveGhost(CTrackMania@ app) {
 
 void LoadGhostFromUrl(CTrackMania@ app, const string &in url, const string &in label) {
     if (url.Length == 0) return;
-    if (app is null || app.Network is null || app.Network.ClientManiaAppPlayground is null) {
+    if (app is null || app.CurrentPlayground is null) {
         g_statusText = "Not in active playground";
         return;
     }
 
-    auto cmap = app.Network.ClientManiaAppPlayground;
-    if (cmap.DataFileMgr is null || cmap.GhostMgr is null) {
-        g_statusText = "DataFileMgr or GhostMgr unavailable";
-        warn("[InvasionGhosts] DataFileMgr or GhostMgr is null in ClientManiaAppPlayground");
+    auto race = cast<CTrackManiaRace>(app.CurrentPlayground);
+    if (race is null) {
+        g_statusText = "CurrentPlayground is not CTrackManiaRace";
+        warn("[InvasionGhosts] CurrentPlayground is not CTrackManiaRace");
         return;
     }
 
@@ -112,33 +120,77 @@ void LoadGhostFromUrl(CTrackMania@ app, const string &in url, const string &in l
 
     ClearActiveGhost(app);
 
-    string fileName = "InvasionGhost_" + tostring(Time::Now) + ".Replay.Gbx";
-    auto task = cmap.DataFileMgr.Ghost_Download(fileName, url);
-    if (task is null) {
-        g_statusText = "Ghost_Download returned null";
-        warn("[InvasionGhosts] Ghost_Download returned null for " + url);
+    string relFolder = "Replays/InvasionGhosts";
+    string absFolder = IO::FromUserGameFolder(relFolder);
+    if (!IO::FolderExists(absFolder)) {
+        IO::CreateFolder(absFolder, true);
+    } else {
+        auto oldFiles = IO::IndexFolder(absFolder, false);
+        for (uint i = 0; i < oldFiles.Length; i++) {
+            if (oldFiles[i].EndsWith(".Replay.Gbx")) {
+                IO::Delete(oldFiles[i]);
+            }
+        }
+    }
+
+    g_downloadCounter++;
+    string fileName = "ghost_" + tostring(g_downloadCounter) + ".Replay.Gbx";
+    string relPath = relFolder + "/" + fileName;
+    string absPath = IO::FromUserGameFolder(relPath);
+
+    auto req = Net::HttpGet(url);
+    uint started = Time::Now;
+    while (!req.Finished() && (Time::Now - started) < 15000) {
+        yield();
+    }
+
+    if (!req.Finished() || req.ResponseCode() != 200) {
+        g_statusText = "HTTP download failed (" + tostring(req.ResponseCode()) + "): " + req.Error();
+        warn("[InvasionGhosts] " + g_statusText);
         g_busy = false;
         return;
     }
 
-    uint started = Time::Now;
-    while (task.IsProcessing && (Time::Now - started) < 15000) {
-        yield();
+    req.SaveToFile(absPath);
+    yield();
+
+    auto userFolder = Fids::GetUserFolder(relFolder);
+    if (userFolder !is null) {
+        Fids::UpdateTree(userFolder, true);
     }
 
-    if (task.HasSucceeded && task.Ghost !is null) {
-        g_activeGhostId = cmap.GhostMgr.Ghost_Add(task.Ghost);
-        g_hasActiveGhost = true;
-        g_activeLabel = label;
-        g_activeUrl = url;
-        g_statusText = "Active: " + label;
-        print("[InvasionGhosts] Spawned ghost: " + label);
+    auto fid = Fids::GetUser(relPath);
+    if (fid is null) {
+        g_statusText = "Fids::GetUser failed for " + relPath;
+        warn("[InvasionGhosts] " + g_statusText);
+        g_busy = false;
+        return;
+    }
+
+    auto nod = Fids::Preload(fid);
+    auto replay = cast<CGameCtnReplayRecord>(nod);
+    CGameCtnGhost@ ghost = null;
+    if (replay !is null && replay.Ghosts.Length > 0) {
+        @ghost = replay.Ghosts[0];
     } else {
-        g_statusText = "Download failed (" + tostring(task.ErrorCode) + "): " + string(task.ErrorDescription);
-        warn("[InvasionGhosts] Ghost_Download failed: " + g_statusText);
+        @ghost = cast<CGameCtnGhost>(nod);
     }
 
-    cmap.DataFileMgr.TaskResult_Release(task.Id);
+    if (ghost is null) {
+        g_statusText = "Replay contains no ghost";
+        warn("[InvasionGhosts] Preloaded nod had no CGameCtnGhost for " + relPath);
+        g_busy = false;
+        return;
+    }
+
+    uint beforeCount = race.RaceGhosts.Length;
+    race.RaceGhosts.Add(ghost);
+    race.IsBestRaceGhostVisible = true;
+    @g_activeGhost = ghost;
+    g_activeLabel = label;
+    g_activeUrl = url;
+    g_statusText = "Loaded: " + label + " (RaceGhosts: " + tostring(beforeCount) + " -> " + tostring(race.RaceGhosts.Length) + ")";
+    print("[InvasionGhosts] " + g_statusText + " | GhostTime=" + tostring(ghost.RaceTime) + "ms");
     g_busy = false;
 }
 
@@ -170,8 +222,6 @@ void PollInvasionApi(CTrackMania@ app, const string &in mapUid, const string &in
         return;
     }
 
-    g_dedi1Url = "";
-    g_dedi1Label = "";
     g_mxWrUrl = "";
     g_mxWrLabel = "";
     g_local1Url = "";
@@ -179,10 +229,6 @@ void PollInvasionApi(CTrackMania@ app, const string &in mapUid, const string &in
 
     if (root.HasKey("available") && root["available"].GetType() == Json::Type::Object) {
         auto avail = root["available"];
-        if (avail.HasKey("dedi1") && avail["dedi1"].GetType() == Json::Type::Object) {
-            g_dedi1Url = GetStringField(avail["dedi1"], "url");
-            g_dedi1Label = GetStringField(avail["dedi1"], "label");
-        }
         if (avail.HasKey("mxWr") && avail["mxWr"].GetType() == Json::Type::Object) {
             g_mxWrUrl = GetStringField(avail["mxWr"], "url");
             g_mxWrLabel = GetStringField(avail["mxWr"], "label");
@@ -196,8 +242,10 @@ void PollInvasionApi(CTrackMania@ app, const string &in mapUid, const string &in
     if (root.HasKey("request") && root["request"].GetType() == Json::Type::Object) {
         auto reqObj = root["request"];
         int seq = GetIntField(reqObj, "seq", -1);
-        if (seq > 0 && seq != g_lastHandledSeq) {
-            g_lastHandledSeq = seq;
+        double updatedAt = (reqObj.HasKey("updatedAt") && reqObj["updatedAt"].GetType() == Json::Type::Number) ? double(reqObj["updatedAt"]) : 0;
+        string reqKey = tostring(seq) + ":" + tostring(int64(updatedAt));
+        if (seq > 0 && reqKey != g_lastHandledReqKey) {
+            g_lastHandledReqKey = reqKey;
             string mode = GetStringField(reqObj, "mode");
             if (mode == "off") {
                 ClearActiveGhost(app);
@@ -214,10 +262,7 @@ void PollInvasionApi(CTrackMania@ app, const string &in mapUid, const string &in
     }
 
     if (S_AutoLoadBest && !g_autoLoadedForMap) {
-        if (g_dedi1Url.Length > 0) {
-            g_autoLoadedForMap = true;
-            LoadGhostFromUrl(app, g_dedi1Url, g_dedi1Label.Length > 0 ? g_dedi1Label : "Dedi #1");
-        } else if (g_mxWrUrl.Length > 0) {
+        if (g_mxWrUrl.Length > 0) {
             g_autoLoadedForMap = true;
             LoadGhostFromUrl(app, g_mxWrUrl, g_mxWrLabel.Length > 0 ? g_mxWrLabel : "MX WR");
         } else if (g_local1Url.Length > 0) {
@@ -245,10 +290,6 @@ void RenderInterface() {
             UI::Text("Active: " + g_activeLabel);
         }
         UI::Separator();
-        if (g_dedi1Url.Length > 0 && UI::Button("Load " + (g_dedi1Label.Length > 0 ? g_dedi1Label : "Dedi #1"))) {
-            g_pendingUrl = g_dedi1Url;
-            g_pendingLabel = g_dedi1Label.Length > 0 ? g_dedi1Label : "Dedi #1";
-        }
         if (g_mxWrUrl.Length > 0 && UI::Button("Load " + (g_mxWrLabel.Length > 0 ? g_mxWrLabel : "MX WR"))) {
             g_pendingUrl = g_mxWrUrl;
             g_pendingLabel = g_mxWrLabel.Length > 0 ? g_mxWrLabel : "MX WR";
@@ -290,13 +331,13 @@ void Main() {
         }
 
         string mapUid = GetCurrentMapUid(app);
-        bool inPlayground = app.Network !is null && app.Network.ClientManiaAppPlayground !is null;
+        bool inPlayground = app.CurrentPlayground !is null;
 
         if (!inPlayground || mapUid.Length == 0) {
             if (g_lastMapUid.Length > 0) {
                 g_lastMapUid = "";
                 g_autoLoadedForMap = false;
-                g_hasActiveGhost = false;
+                @g_activeGhost = null;
                 g_activeLabel = "";
                 g_activeUrl = "";
                 g_statusText = "Waiting for server map";
@@ -308,7 +349,7 @@ void Main() {
         if (mapUid != g_lastMapUid) {
             g_lastMapUid = mapUid;
             g_autoLoadedForMap = false;
-            g_hasActiveGhost = false;
+            @g_activeGhost = null;
             g_activeLabel = "";
             g_activeUrl = "";
             g_statusText = "Map changed, syncing...";

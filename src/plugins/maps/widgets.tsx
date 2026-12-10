@@ -6,6 +6,7 @@ export interface MapInfoWidgetView {
   readonly author: string;
   readonly authorTime: string;
   readonly mxWrTime?: string;
+  readonly mxPageUrl?: string;
   readonly environment: string;
   readonly accentColor: string;
   readonly openMapsAction: string;
@@ -95,9 +96,20 @@ export function renderMapInfoWidget(view: MapInfoWidgetView): ManiaLinkNode {
           }
           textsize={BRAND_UI.bodyTextSize}
         />
+        {view.mxPageUrl ? (
+          <quad
+            pos={`${width - 2.0} -12.2`}
+            z-index={3}
+            size={`${(width - 4.0) / 2} 4.0`}
+            halign="right"
+            bgcolor={`${theme.hex.surface}00`}
+            bgcolorfocus={`${theme.hex.info}33`}
+            url={view.mxPageUrl}
+          />
+        ) : null}
         <label
           pos={`${width - 2.6} -14.2`}
-          z-index={2}
+          z-index={4}
           size={`${(width - 5.2) / 2} 3.4`}
           halign="right"
           valign="center2"

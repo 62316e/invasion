@@ -4,15 +4,10 @@ import {
   definePlugin,
   formatRaceTime,
   mapLapCount,
-  type DedimaniaRecord,
   type LocalRecordStore,
   type ManiaExchangeClient,
   type ServerHandle,
 } from "../../sdk/index.ts";
-
-interface DedimaniaReadService {
-  getCachedRecords(serverId: string): readonly DedimaniaRecord[];
-}
 
 export interface GhostReplayTarget {
   readonly url: string;
@@ -25,7 +20,7 @@ export interface GhostReplayTarget {
 export interface PlayerGhostRequest {
   readonly seq: number;
   readonly mapUid: string;
-  readonly mode: "off" | "dedi" | "mx" | "local";
+  readonly mode: "off" | "mx" | "local";
   readonly url: string | null;
   readonly label: string | null;
   readonly updatedAt: number;
@@ -34,7 +29,6 @@ export interface PlayerGhostRequest {
 export interface GhostService {
   hasSavedReplay(mapUid: string, login: string): boolean;
   getSavedReplayUrl(serverId: string, mapUid: string, login: string): string | null;
-  buildDedimaniaRecordPageUrl(environment: string, mapUid: string, login: string): string | null;
   getPlayerRequest(serverId: string, login: string): PlayerGhostRequest | null;
 }
 
@@ -42,16 +36,6 @@ const MAX_REPLAY_BYTES = 512 * 1024;
 
 function sanitizeSegment(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 64);
-}
-
-export function buildDedimaniaRecordPageUrl(environment: string, mapUid: string, login: string): string | null {
-  const env = environment.trim();
-  const uid = mapUid.trim();
-  const cleanLogin = login.trim();
-  if (!env || uid.length < 3 || !cleanLogin) {
-    return null;
-  }
-  return `http://dedimania.net/tm2stats/?do=stat&Envir=${encodeURIComponent(env)}&UId=${encodeURIComponent(uid)}&Login=${encodeURIComponent(cleanLogin)}&Mode=M2&Show=RECORD`;
 }
 
 export const ghostsPlugin = definePlugin({
@@ -113,43 +97,11 @@ export const ghostsPlugin = definePlugin({
         return Boolean(file && existsSync(file));
       },
       getSavedReplayUrl,
-      buildDedimaniaRecordPageUrl,
       getPlayerRequest(serverId: string, login: string): PlayerGhostRequest | null {
         return activeRequestByServerLogin.get(reqKey(serverId, login)) ?? null;
       },
     };
     sdk.services.provide("ghosts", service);
-
-    const resolveSavedDedi1Target = (server: ServerHandle): GhostReplayTarget | null => {
-      const map = server.snapshot().currentMap;
-      if (!map) return null;
-      const dedimania = sdk.services.get<DedimaniaReadService>("dedimania");
-      const top = dedimania?.getCachedRecords(server.id)[0];
-      if (!top) return null;
-      const saved = getSavedReplayUrl(server.id, map.uid, top.login);
-      if (!saved) return null;
-      return {
-        url: saved,
-        label: `Dedi #1 ${sdk.chat.stripFormatting(top.nickName)} (${formatRaceTime(top.best)})`,
-        login: top.login,
-        timeMs: top.best,
-        rank: 1,
-      };
-    };
-
-    const resolveDedi1PageUrl = (server: ServerHandle): { url: string; label: string } | null => {
-      const map = server.snapshot().currentMap;
-      if (!map) return null;
-      const dedimania = sdk.services.get<DedimaniaReadService>("dedimania");
-      const top = dedimania?.getCachedRecords(server.id)[0];
-      if (!top) return null;
-      const pageUrl = buildDedimaniaRecordPageUrl(map.environment, map.uid, top.login);
-      if (!pageUrl) return null;
-      return {
-        url: pageUrl,
-        label: `Dedi #1 ${sdk.chat.stripFormatting(top.nickName)} (${formatRaceTime(top.best)})`,
-      };
-    };
 
     const resolveMxWrTarget = async (server: ServerHandle): Promise<GhostReplayTarget | null> => {
       const snap = server.snapshot();
@@ -252,8 +204,6 @@ export const ghostsPlugin = definePlugin({
       }
       const snap = server.snapshot();
       const map = snap.currentMap;
-      const dedi1 = resolveSavedDedi1Target(server);
-      const dedi1Page = resolveDedi1PageUrl(server);
       const mxWr = await resolveMxWrTarget(server);
       const locals = resolveLocalTargets(server, 10);
       const storedReq = login ? activeRequestByServerLogin.get(reqKey(server.id, login)) ?? null : null;
@@ -267,8 +217,6 @@ export const ghostsPlugin = definePlugin({
         environment: map?.environment ?? null,
         request: activeRequest,
         available: {
-          dedi1,
-          dedi1PageUrl: dedi1Page?.url ?? null,
           mxWr,
           local1: locals[0] ?? null,
           locals,
@@ -285,14 +233,14 @@ export const ghostsPlugin = definePlugin({
       const t = sdk.getTheme(server.id);
       await server.sendChatToLogin(
         login,
-        `${t.chat.info}Ghost ${t.chat.accent}${label}${t.chat.info}: $l[${url}]Download .Replay.Gbx$l`
+        `${t.chat.success}Loading ghost ${t.chat.accent}${label}${t.chat.text} ${t.chat.muted}(requires Openplanet, or $l[${url}]download .Replay.Gbx$l)`
       );
     };
 
     const resolveReplay = async (
       server: ServerHandle,
       login: string,
-      mode: "auto" | "dedi" | "mx" | "local" | "off",
+      mode: "auto" | "mx" | "local" | "off",
       targetArg?: string
     ): Promise<void> => {
       const t = sdk.getTheme(server.id);
@@ -310,31 +258,6 @@ export const ghostsPlugin = definePlugin({
       }
 
       const localRecords = sdk.services.get<LocalRecordStore>("local-records");
-
-      const tryDedi = async (notifyPageFallback: boolean): Promise<boolean> => {
-        const savedTarget = resolveSavedDedi1Target(server);
-        if (savedTarget) {
-          setPlayerRequest(server.id, login, map.uid, "dedi", savedTarget.url, savedTarget.label);
-          await sendReplayLink(server, login, savedTarget.url, savedTarget.label);
-          return true;
-        }
-        if (notifyPageFallback) {
-          const page = resolveDedi1PageUrl(server);
-          if (page) {
-            await server.sendChatToLogin(
-              login,
-              `${t.chat.warning}Dedimania restricts direct replay downloads to Premium accounts: $l[${page.url}]${page.label}$l`
-            );
-            const mxTarget = await resolveMxWrTarget(server);
-            if (mxTarget) {
-              setPlayerRequest(server.id, login, map.uid, "mx", mxTarget.url, mxTarget.label);
-              await sendReplayLink(server, login, mxTarget.url, mxTarget.label);
-            }
-            return true;
-          }
-        }
-        return false;
-      };
 
       const tryMx = async (): Promise<boolean> => {
         const mxTarget = await resolveMxWrTarget(server);
@@ -368,12 +291,6 @@ export const ghostsPlugin = definePlugin({
         return true;
       };
 
-      if (mode === "dedi") {
-        if (!(await tryDedi(true))) {
-          await server.sendChatToLogin(login, `${t.chat.warning}No Dedimania #1 record available on this map.`);
-        }
-        return;
-      }
       if (mode === "mx") {
         if (!(await tryMx())) {
           await server.sendChatToLogin(login, `${t.chat.warning}No ManiaExchange WR replay found for this map.`);
@@ -390,7 +307,6 @@ export const ghostsPlugin = definePlugin({
         return;
       }
 
-      if (await tryDedi(false)) return;
       if (await tryMx()) return;
       if (await tryLocal()) return;
       await server.sendChatToLogin(login, `${t.chat.warning}No downloadable replay available for this map yet.`);
@@ -437,42 +353,16 @@ export const ghostsPlugin = definePlugin({
       }
     });
 
-    sdk.manialink.registerActionPrefix("inv:ghost:", async (actionCtx) => {
-      const server = sdk.servers.get(actionCtx.serverId);
-      if (!server) return;
-      const tail = actionCtx.action.slice("inv:ghost:".length);
-      if (tail === "off" || tail === "clear") {
-        await resolveReplay(server, actionCtx.login, "off");
-        return;
-      }
-      if (tail === "dedi") {
-        await resolveReplay(server, actionCtx.login, "dedi");
-        return;
-      }
-      if (tail === "mx") {
-        await resolveReplay(server, actionCtx.login, "mx");
-        return;
-      }
-      if (tail.startsWith("local:")) {
-        const target = tail.slice("local:".length);
-        await resolveReplay(server, actionCtx.login, "local", target);
-      }
-    });
-
     sdk.chat.register({
       name: "ghost",
       aliases: ["gh"],
-      summary: "Load or download ghost replay (/ghost [dedi|mx|local [rank]|off])",
+      summary: "Load or download ghost replay (/ghost [mx|local [rank]|off])",
       async execute(cmd) {
         const server = sdk.servers.get(cmd.serverId);
         if (!server) return;
         const sub = (cmd.args[0] ?? "auto").toLowerCase();
         if (sub === "off" || sub === "clear" || sub === "hide") {
           await resolveReplay(server, cmd.login, "off");
-          return;
-        }
-        if (sub === "dedi" || sub === "dedimania") {
-          await resolveReplay(server, cmd.login, "dedi");
           return;
         }
         if (sub === "mx") {

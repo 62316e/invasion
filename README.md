@@ -32,7 +32,7 @@ Invasion solves this from day one:
 | `chatlog` | Persistent SQLite chat history (500/server) + `/chatlog` window |
 | `idle-kick` | Configurable AFK auto-spec / auto-kick (`/idle spec\|kick\|off\|status`) |
 | `map-suggestion` | Player MX map wishes queue (`/wish <mxId>`, `/wishes`) with 1-click admin approve/drop |
-| `ghosts` | Auto-saves best local `.Replay.Gbx` runs, serves `/replays/*` and `/api/ghost` for Openplanet MP4 live ghosts, `/ghost` (`/gh`) `[mx\|dedi\|local [rank]\|off]` |
+| `ghosts` | Auto-saves best local `.Replay.Gbx` runs, serves `/replays/*` and `/api/ghost` for Openplanet MP4 live ghosts, `/ghost` (`/gh`) `[mx\|local [rank]\|off]` |
 | `admin` | `//` shorthand + RBAC admin groups (`//group`), moderation (`//kick\|ban\|unban\|black\|unblack\|guest\|unguest\|warn\|mute\|unmute\|spec\|play\|getbanlist\|getblacklist\|getguestlist\|getignorelist\|cleanbanlist\|cleanblacklist`), server & mode control (`//skip\|res\|rskip\|rres\|ext [±min\|set\|reset]\|timelimit\|endround\|endwu\|pause\|resume\|ta\|rounds\|laps\|cup\|team\|mode [reload]\|script\|name\|comment\|password\|specpassword\|maxplayers\|maxspectators\|chattime\|planets\|pay\|delrec\|channel`), Autotime, Join/Leave, InfoMessages, `/hud`, `/theme` |
 
 ## Quickstart

@@ -2,6 +2,16 @@
 
 All notable changes to **Invasion** are documented in this file.
 
+## [0.1.39] - 2026-12-10
+
+### Added
+- **Clickable MX link on Map Info card:** Clicking the `MX` block on the top-right Map Info widget opens the current map's ManiaExchange page directly in the browser (works even on MX maps without a WR replay yet).
+- **ManiaExchange multi-replay lookup:** Added `getReplays(site, mapId, limit)` to the ManiaExchange client.
+
+### Changed
+- **Openplanet `InvasionGhosts` (`Main.as`) MP4 fixes:** Updated player login (`CTrackManiaNetwork.PlayerInfo`), server login (`CGameCtnNetServerInfo.ServerLogin`), and native ghost spawning (`Net::HttpGet` → `Fids::Preload` → `CTrackManiaRace.RaceGhosts.Add`), disabled auto-load by default (`S_AutoLoadBest = false`), added automatic temp `.Replay.Gbx` cleanup, and keyed request tracking by `seq:updatedAt` so controller restarts never skip `/ghost` requests.
+- **Command-line ghost workflow:** Kept `/ghost [mx|local [rank]|off]` strictly command-line + F3 overlay (removed Dedimania ghost mode and record-row click ghost triggers) and clarified the `/ghost` chat message to confirm the ghost is loading via Openplanet.
+
 ## [0.1.37] - 2026-12-10
 
 ### Added

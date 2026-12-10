@@ -172,6 +172,55 @@ export function createManiaExchangeClient(options: ManiaExchangeClientOptions): 
       return summary;
     },
 
+    async getReplays(site: MxSite, mapId: number, limit = 25): Promise<MxWorldRecord[]> {
+      const id = Math.floor(mapId);
+      if (!Number.isFinite(id) || id <= 0) {
+        return [];
+      }
+      const count = Math.max(1, Math.min(50, Math.floor(limit)));
+      const key = `replays:${site}:${id}:${count}`;
+      const cached = getCached<MxWorldRecord[]>(key);
+      if (cached !== undefined) {
+        return cached;
+      }
+      const url = `${baseUrls[site]}/api/replays?mapid=${id}&count=${count}`;
+      const json = await fetchJson(url);
+      const results = Array.isArray(json?.Results) ? json.Results : [];
+      const parsed: MxWorldRecord[] = [];
+      for (const item of results) {
+        if (typeof item !== "object" || item === null || Array.isArray(item)) {
+          continue;
+        }
+        const obj = item as Record<string, unknown>;
+        const timeMs = typeof obj.ReplayTime === "number" ? obj.ReplayTime : 0;
+        if (timeMs <= 0) {
+          continue;
+        }
+        const replayId =
+          typeof obj.ReplayId === "number"
+            ? obj.ReplayId
+            : typeof obj.ReplayID === "number"
+              ? obj.ReplayID
+              : undefined;
+        const user =
+          typeof obj.User === "object" && obj.User !== null
+            ? String((obj.User as Record<string, unknown>).Name ?? "")
+            : typeof obj.Username === "string"
+              ? obj.Username
+              : "";
+        const hasFile = obj.HasFile !== false;
+        parsed.push({
+          mapId: id,
+          timeMs,
+          holder: user,
+          replayId,
+          replayUrl: hasFile && replayId && replayId > 0 ? `${baseUrls[site]}/recordgbx/${replayId}` : undefined,
+        });
+      }
+      setCached(key, parsed);
+      return parsed;
+    },
+
     async getWorldRecord(site: MxSite, mapId: number): Promise<MxWorldRecord | null> {
       const id = Math.floor(mapId);
       if (!Number.isFinite(id) || id <= 0) {

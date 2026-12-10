@@ -92,8 +92,6 @@ describe("ghosts Openplanet HTTP API", () => {
         mapUid: string | null;
         request: null | { seq: number; mode: string; url: string | null; label?: string | null };
         available: {
-          dedi1: null | { url: string; login: string; timeMs: number };
-          dedi1PageUrl: string | null;
           mxWr: null | { url: string; login: string; timeMs: number };
         };
       }
@@ -103,7 +101,7 @@ describe("ghosts Openplanet HTTP API", () => {
         const res = await fetch(`${baseUrl}/api/ghost?login=alice&server=tm_ghost`);
         expect(res.status).toBe(200);
         initial = (await res.json()) as GhostApiPayload;
-        if (initial.serverLogin === "tm_ghost" && initial.available.dedi1PageUrl && initial.available.mxWr) {
+        if (initial.serverLogin === "tm_ghost" && initial.available.mxWr) {
           break;
         }
         await Bun.sleep(25);
@@ -113,8 +111,6 @@ describe("ghosts Openplanet HTTP API", () => {
       expect(initial!.serverLogin).toBe("tm_ghost");
       expect(initial!.mapUid).toBe("mock_map_uid_001");
       expect(initial!.request).toBeNull();
-      expect(initial!.available.dedi1).toBeNull();
-      expect(initial!.available.dedi1PageUrl).toContain("dedimania.net/tm2stats/?do=stat");
       expect(initial!.available.mxWr?.url).toBe("https://tm.mania.exchange/recordgbx/411524");
       expect(initial!.available.mxWr?.timeMs).toBe(43040);
 

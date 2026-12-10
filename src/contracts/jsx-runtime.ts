@@ -82,6 +82,7 @@ interface BaseMlProps {
   opacity?: number | string;
   scriptevents?: 0 | 1 | boolean;
   action?: string;
+  url?: string;
   children?: ManiaLinkChild;
 }
 

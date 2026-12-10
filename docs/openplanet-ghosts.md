@@ -11,15 +11,12 @@ Client-side Openplanet plugin for ManiaPlanet 4 (TrackMania 2 Valley / Stadium /
 
 ## Usage
 
-- **Automatic:** With *Auto-load best ghost* enabled, the plugin automatically spawns the best downloadable ghost on each map (saved Dedi #1 → MX WR → Local #1).
-- **In-game commands / UI:**
-  - `/ghost` — auto-load best available ghost (saved Dedi #1 → MX WR → Local #1)
-  - `/ghost mx` — load ManiaExchange WR ghost (`recordgbx`)
-  - `/ghost dedi` — load Dedimania #1 ghost if driven on this server (or open the Dedimania record page + fallback to MX WR)
+- **In-game commands:**
+  - `/ghost` (or `/gh`) — load best available ghost (MX WR → Local #1)
+  - `/ghost mx` (or `/gh mx`) — load ManiaExchange WR ghost (`recordgbx`)
   - `/ghost local [rank|login]` — load a saved local record ghost
   - `/ghost off` — clear active ghost
-  - Click **REPLAY** in the Dedimania or Local Records windows to load that ghost.
-- **F3 overlay:** `F3 → Plugins → Invasion Ghosts` opens a compact status & manual control panel.
+- **F3 overlay:** `F3 → Plugins → Invasion Ghosts` opens a compact status & manual control panel (auto-load on map change is disabled by default and can be toggled there).
 
 ## Invasion API Endpoint
 
@@ -41,8 +38,6 @@ The plugin polls `GET <ApiBaseUrl>/api/ghost?login=<login>&server=<serverLogin>`
     "updatedAt": 1796859999000
   },
   "available": {
-    "dedi1": null,
-    "dedi1PageUrl": "http://dedimania.net/tm2stats/?do=stat&...",
     "mxWr": { "url": "https://tm.mania.exchange/recordgbx/411524", "label": "MX WR PIAAxMiki (0:43.040)", "login": "PIAAxMiki", "timeMs": 43040, "rank": 1 },
     "local1": null,
     "locals": []

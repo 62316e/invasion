@@ -440,8 +440,6 @@ export const dedimaniaPlugin = definePlugin({
       if (!st) {
         return [];
       }
-      const ghosts = sdk.services.get<{ hasSavedReplay(mapUid: string, login: string): boolean }>("ghosts");
-      const mapUid = st.client.currentMapUid ?? "";
       return st.client
         .getCachedRecords()
         .slice(0, limit)
@@ -452,12 +450,6 @@ export const dedimaniaPlugin = definePlugin({
           formattedTime: formatRaceTime(r.best),
           isCurrentPlayer: r.login === viewerLogin,
           rowAction: `inv:cpt:dedi:${r.rank}`,
-          ghostAction:
-            r.rank === 1
-              ? "inv:ghost:dedi"
-              : mapUid && ghosts?.hasSavedReplay(mapUid, r.login)
-                ? `inv:ghost:local:${r.login}`
-                : undefined,
         }));
     };
 

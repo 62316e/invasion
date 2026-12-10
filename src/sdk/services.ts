@@ -41,6 +41,7 @@ export interface ManiaExchangeClient {
   getMapById(site: MxSite, mapId: number): Promise<MxMapSummary | null>;
   getMapByUid(site: MxSite, uid: string): Promise<MxMapSummary | null>;
   getWorldRecord(site: MxSite, mapId: number): Promise<MxWorldRecord | null>;
+  getReplays?(site: MxSite, mapId: number, limit?: number): Promise<MxWorldRecord[]>;
   searchMaps(site: MxSite, query: string, limit?: number): Promise<MxMapSummary[]>;
   getRandomMaps?(site: MxSite, options?: MxRandomOptions): Promise<MxMapSummary[]>;
   getMapPackMaps?(site: MxSite, packId: number): Promise<MxMapSummary[]>;

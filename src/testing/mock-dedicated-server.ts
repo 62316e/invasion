@@ -246,6 +246,7 @@ export class MockDedicatedServer {
     this.handlers.set("SetScriptName", () => true);
     this.handlers.set("SendBill", () => 101);
     this.handlers.set("GetValidationReplay", () => new Uint8Array([71, 66, 88, 1, 2, 3]));
+    this.handlers.set("GetCurrentRanking", () => []);
     this.handlers.set("GetPlayerList", () => this.players);
     this.handlers.set("GetDetailedPlayerInfo", (params) => {
       const login = String(params[0] ?? "");

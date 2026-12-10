@@ -2,6 +2,19 @@
 
 All notable changes to **Invasion** are documented in this file.
 
+## [0.1.41] - 2026-12-10
+
+### Added
+- **Dedimania web page link button:** Added a clickable `DEDIMANIA` button in the Dedimania Records window header opening the current map's Dedimania records page sorted by rank (`RecOrder3=REC-ASC`), along with `ActionButton` external URL support.
+- **Zero-config Openplanet API URL auto-detection:** Embedded the server's API base URL in a hidden `inv_api_url` label inside the Server Info widget and updated `Invasion Replays` (`Main.as` + `invasion-replays.op`) to default `S_ApiBaseUrl` to blank and auto-detect the server URL from the ManiaPlanet UI tree.
+- **Visible chat error reporting across Dedimania, ManiaExchange, and Jukebox:** Surfaced Dedimania submission failures, `WarningsAndTTR2` warnings, `GetValidationReplay` failures, Dedimania save confirmations, ManiaExchange API timeouts/HTTP errors (stopping transient `null` caching), Dedimania web-stats errors, and jukebox `ChooseNextMap` failures directly in chat.
+
+### Fixed
+- **Dedimania large-replay submissions & `//res` saving:** Added XML-RPC newline formatting (`\n`) and `Keep-Alive` headers in `xmlrpc.ts` / `dedimania/client.ts` so payloads above 500 KB submit cleanly (verified up to 2 MB), raised `Top1GReplay` limit to 2 MB, flushed Dedimania times on `EndMatch` (so `//res` saves records), synced `GetCurrentRanking` on connect and before flush, and verified `VReplay` `<times best="..."/>` against the fastest run to prevent mid-map restart mismatches.
+- **HUD disappearing after `//res`:** Serialized dedicated server RPC callbacks strictly in FIFO order in `server-runtime.ts` so `EndMatch` hide XMLs never race after `BeginMap`, and forced CustomUI + HUD refresh on `BeginMatch`.
+- **Auto-ghost false updates on slower finishes:** Restricted finish-triggered `/ghost auto` updates to only fire when the newly finished run actually becomes the new overall fastest target.
+- **Openplanet submission description:** Cleaned up `scripts/openplanet/description.md` with `# Invasion Replays` H1 and `##` section headers ready for direct paste.
+
 ## [0.1.40] - 2026-12-10
 
 ### Added

@@ -78,8 +78,8 @@ export function encodeXmlRpcValue(value: XmlRpcValue): string {
 }
 
 export function encodeMethodCall(method: string, params: readonly XmlRpcValue[] = []): string {
-  const encodedParams = params.map((param) => `<param>${encodeXmlRpcValue(param)}</param>`).join("");
-  return `<?xml version="1.0" encoding="utf-8"?><methodCall><methodName>${escapeXml(method)}</methodName><params>${encodedParams}</params></methodCall>`;
+  const encodedParams = params.map((param) => `<param>\n${encodeXmlRpcValue(param)}\n</param>`).join("\n");
+  return `<?xml version="1.0" encoding="UTF-8" ?>\n<methodCall>\n<methodName>${escapeXml(method)}</methodName>\n<params>\n${encodedParams}\n</params>\n</methodCall>`;
 }
 
 export function encodeMethodResponse(value: XmlRpcValue): string {

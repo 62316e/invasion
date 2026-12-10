@@ -173,12 +173,16 @@ export const ghostsPlugin = definePlugin({
       try {
         const info = await mx.getMapByUid(snap.mxSite, map.uid);
         if (!info) {
-          mxWrCacheByMap.set(cacheKey, null);
+          if (!mx.lastError) {
+            mxWrCacheByMap.set(cacheKey, null);
+          }
           return null;
         }
         const wr = await mx.getWorldRecord(snap.mxSite, info.mapId);
         if (!wr?.replayUrl) {
-          mxWrCacheByMap.set(cacheKey, null);
+          if (!mx.lastError) {
+            mxWrCacheByMap.set(cacheKey, null);
+          }
           return null;
         }
         const holder = wr.holder || "WR";
@@ -544,7 +548,12 @@ export const ghostsPlugin = definePlugin({
 
       if (mode === "mx") {
         if (!(await tryMx())) {
-          await server.sendChatToLogin(login, `${t.chat.warning}No ManiaExchange WR replay found for this map.`);
+          const mx = sdk.services.get<ManiaExchangeClient>("mania-exchange");
+          if (mx?.lastError) {
+            await server.sendChatToLogin(login, `${t.chat.error}${mx.lastError}`);
+          } else {
+            await server.sendChatToLogin(login, `${t.chat.warning}No ManiaExchange WR replay found for this map.`);
+          }
         }
         return;
       }
@@ -608,7 +617,12 @@ export const ghostsPlugin = definePlugin({
         mkdirSync(dirPath, { recursive: true });
         writeFileSync(targetPath, bytes);
         savedBestByMapLogin.set(key, timeMs);
-        await syncAutoGhostsForServer(server, "Auto-ghost updated to");
+        const mxWr = await resolveMxWrTarget(server);
+        const local1 = resolveLocalTargets(server, 1)[0] ?? null;
+        const best = pickBestTarget(mxWr, local1);
+        if (best && best.mode === "local" && best.target.login === login) {
+          await syncAutoGhostsForServer(server, "Auto-ghost updated to");
+        }
       } catch (error) {
         sdk.logger.debug("Best ghost replay save skipped", {
           serverId: server.id,

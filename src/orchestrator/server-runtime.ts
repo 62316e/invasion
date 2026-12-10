@@ -778,6 +778,39 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
       }
       return new Uint8Array(0);
     },
+
+    async getCurrentRankings(): Promise<
+      readonly {
+        readonly login: string;
+        readonly bestTime: number;
+        readonly bestCheckpoints: readonly number[];
+      }[]
+    > {
+      try {
+        const raw = await rpc.call("GetCurrentRanking", 255, 0);
+        if (!Array.isArray(raw)) {
+          return [];
+        }
+        const results: { login: string; bestTime: number; bestCheckpoints: number[] }[] = [];
+        for (const entry of raw) {
+          if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+          const s = entry as XmlRpcStruct;
+          const login = asString(s.Login);
+          const bestTime = asNumber(s.BestTime, -1);
+          const rawCps = Array.isArray(s.BestCheckpoints) ? s.BestCheckpoints : [];
+          const bestCheckpoints = rawCps
+            .map((cp: unknown) => asNumber(cp, -1))
+            .filter((cp: number) => cp > 0);
+          if (login && bestTime > 0 && bestCheckpoints.length > 0) {
+            results.push({ login, bestTime, bestCheckpoints });
+          }
+        }
+        return results;
+      } catch (error) {
+        logger.debug("GetCurrentRanking failed", { error: String(error) });
+        return [];
+      }
+    },
   };
 
   const enterPodiumPhase = async (event: MatchEvent): Promise<void> => {
@@ -1144,8 +1177,9 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
         break;
       }
       case "ManiaPlanet.BeginMatch": {
-        const transition = matchState.dispatch("begin_match");
-        if (transition.changed && onHudRefresh) {
+        matchState.dispatch("begin_match");
+        await applyCustomUiProperties(true);
+        if (onHudRefresh) {
           await onHudRefresh(config.id, undefined, true);
         }
         break;
@@ -1326,10 +1360,13 @@ export function createServerRuntime(deps: ServerRuntimeDeps): ServerRuntime {
     }
   });
 
+  let callbackQueue: Promise<void> = Promise.resolve();
   rpc.onCallback((callback) => {
-    void handleCallback(callback).catch((error) => {
-      logger.error("Unhandled callback error", { method: callback.method, error: String(error) });
-    });
+    callbackQueue = callbackQueue
+      .then(() => handleCallback(callback))
+      .catch((error) => {
+        logger.error("Unhandled callback error", { method: callback.method, error: String(error) });
+      });
   });
 
   return runtime;

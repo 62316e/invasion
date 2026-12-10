@@ -97,6 +97,13 @@ export interface ServerHandle {
   sendBill(fromLogin: string, amount: number, label: string, destinationLogin?: string): Promise<number>;
   getValidationReplay(login: string): Promise<Uint8Array>;
   getBestGhostReplay(login: string): Promise<Uint8Array>;
+  getCurrentRankings?(): Promise<
+    readonly {
+      readonly login: string;
+      readonly bestTime: number;
+      readonly bestCheckpoints: readonly number[];
+    }[]
+  >;
   triggerModeScriptEvent(method: string, params?: readonly string[]): Promise<void>;
 }
 

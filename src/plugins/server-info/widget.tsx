@@ -68,10 +68,12 @@ main() {
 
 export function renderServerInfoWidget(view: ServerInfoWidgetView): ManiaLinkNode {
   const { posX, posY, width, height, theme, assetsBaseUrl, moveMode, animEpoch = 1 } = view.placement;
+  const apiBaseUrl = assetsBaseUrl ? assetsBaseUrl.replace(/\/assets\/?$/, "") : "";
 
   return (
     <MovableFrame placement={view.placement} hasCustomScript>
       <RoundedCard width={width} height={height} theme={theme} assetsBaseUrl={assetsBaseUrl}>
+        {apiBaseUrl ? <label id="inv_api_url" pos="0 0" size="1 1" hidden={1} text={`inv_api:${apiBaseUrl}`} /> : null}
         <BrandIcon
           name="server"
           pos="2.6 -3.4"

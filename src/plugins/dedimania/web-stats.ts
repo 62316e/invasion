@@ -68,11 +68,14 @@ export function parseDedimaniaStatsHtml(login: string, html: string): DedimaniaW
   return { login, totalRecords, wrCount, top3Count, top10Count, mapUids };
 }
 
-export function createDedimaniaWebStatsFetcher(options?: {
+export interface DedimaniaWebStatsOptions {
   readonly baseUrl?: string;
   readonly timeoutMs?: number;
   readonly cacheTtlMs?: number;
-}) {
+  readonly onError?: (reason: string, url: string) => void;
+}
+
+export function createDedimaniaWebStatsFetcher(options?: DedimaniaWebStatsOptions) {
   const baseUrl = options?.baseUrl ?? "http://dedimania.net/tm2stats/";
   const timeoutMs = options?.timeoutMs ?? 6000;
   const cacheTtlMs = options?.cacheTtlMs ?? 300000;
@@ -89,14 +92,15 @@ export function createDedimaniaWebStatsFetcher(options?: {
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const url = `${baseUrl}?do=stat&Login=${encodeURIComponent(key)}&Show=RECORDS`;
     try {
-      const url = `${baseUrl}?do=stat&Login=${encodeURIComponent(key)}&Show=RECORDS`;
       const res = await fetch(url, {
         signal: controller.signal,
         headers: { "User-Agent": "Mozilla/5.0" },
       });
       clearTimeout(timer);
       if (!res.ok) {
+        options?.onError?.(`HTTP ${res.status}`, url);
         return null;
       }
       const html = await res.text();
@@ -105,17 +109,19 @@ export function createDedimaniaWebStatsFetcher(options?: {
       return parsed;
     } catch (error) {
       clearTimeout(timer);
-      void error;
+      const reason =
+        error instanceof Error && error.name === "AbortError"
+          ? `timed out (${Math.round(timeoutMs / 1000)}s)`
+          : error instanceof Error
+            ? error.message
+            : String(error);
+      options?.onError?.(reason, url);
       return null;
     }
   };
 }
 
-export function createDedimaniaMapRecordChecker(options?: {
-  readonly baseUrl?: string;
-  readonly timeoutMs?: number;
-  readonly cacheTtlMs?: number;
-}) {
+export function createDedimaniaMapRecordChecker(options?: DedimaniaWebStatsOptions) {
   const baseUrl = options?.baseUrl ?? "http://dedimania.net/tm2stats/";
   const timeoutMs = options?.timeoutMs ?? 6000;
   const cacheTtlMs = options?.cacheTtlMs ?? 300000;
@@ -134,18 +140,20 @@ export function createDedimaniaMapRecordChecker(options?: {
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const url = `${baseUrl}?do=stat&UId=${encodeURIComponent(cleanUid)}&Login=${encodeURIComponent(cleanLogin)}&Show=RECORDS`;
     try {
-      const url = `${baseUrl}?do=stat&UId=${encodeURIComponent(cleanUid)}&Login=${encodeURIComponent(cleanLogin)}&Show=RECORDS`;
       const res = await fetch(url, {
         signal: controller.signal,
         headers: { "User-Agent": "Mozilla/5.0" },
       });
       clearTimeout(timer);
       if (!res.ok) {
+        options?.onError?.(`HTTP ${res.status}`, url);
         return null;
       }
       const html = await res.text();
       if (!html || html.length < 128) {
+        options?.onError?.("empty or stub response", url);
         return null;
       }
       const hasRecord = /[?&]Show=RECORD(?=['"&])/i.test(html);
@@ -153,7 +161,13 @@ export function createDedimaniaMapRecordChecker(options?: {
       return hasRecord;
     } catch (error) {
       clearTimeout(timer);
-      void error;
+      const reason =
+        error instanceof Error && error.name === "AbortError"
+          ? `timed out (${Math.round(timeoutMs / 1000)}s)`
+          : error instanceof Error
+            ? error.message
+            : String(error);
+      options?.onError?.(reason, url);
       return null;
     }
   };

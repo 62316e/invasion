@@ -296,6 +296,7 @@ export function ActionButton(props: {
   readonly theme: ResolvedTheme;
   readonly assetsBaseUrl?: string;
   readonly action?: string;
+  readonly url?: string;
   readonly active?: boolean;
   readonly textSize?: number;
   readonly zIndex?: number;
@@ -312,6 +313,7 @@ export function ActionButton(props: {
     theme,
     assetsBaseUrl,
     action,
+    url,
     active = false,
     textSize = BRAND_UI.buttonTextSize,
     zIndex = 2,
@@ -322,7 +324,7 @@ export function ActionButton(props: {
   return (
     <frame pos={`${posX} ${posY}`} z-index={zIndex}>
       <quad
-        class={active || !action ? "inv_btn_active" : "inv_btn"}
+        class={active || (!action && !url) ? "inv_btn_active" : "inv_btn"}
         pos="0 0"
         z-index={0}
         size={`${width} ${height}`}
@@ -331,7 +333,8 @@ export function ActionButton(props: {
         colorize={theme.hex.surface}
         opacity={active ? BRAND_UI.buttonActiveOpacity : BRAND_UI.buttonOpacity}
         action={action}
-        scriptevents={action ? 1 : undefined}
+        url={url}
+        scriptevents={action || url ? 1 : undefined}
       />
       {icon && !label ? (
         <BrandIcon

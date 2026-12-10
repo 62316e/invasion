@@ -115,6 +115,8 @@ export function createManiaExchangeClient(options: ManiaExchangeClientOptions): 
     cache.set(key, { value, expiresAt: Date.now() + cacheTtlMs });
   };
 
+  let lastError: string | null = null;
+
   const fetchJson = async (url: string): Promise<Record<string, unknown> | null> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -128,31 +130,47 @@ export function createManiaExchangeClient(options: ManiaExchangeClientOptions): 
       });
       clearTimeout(timer);
       if (!res.ok) {
+        lastError = `ManiaExchange API error (HTTP ${res.status})`;
         logger.warn("ManiaExchange API returned non-OK status", { url, status: res.status });
         return null;
       }
       const data = await res.json();
       if (typeof data !== "object" || data === null || Array.isArray(data)) {
+        lastError = "ManiaExchange API returned invalid JSON response";
+        logger.warn("ManiaExchange API returned unexpected payload", { url });
         return null;
       }
+      lastError = null;
       return data as Record<string, unknown>;
     } catch (error) {
       clearTimeout(timer);
+      const isTimeout = error instanceof Error && error.name === "AbortError";
+      lastError = isTimeout
+        ? `ManiaExchange API timed out (${Math.round(timeoutMs / 1000)}s)`
+        : `ManiaExchange API unreachable (${error instanceof Error ? error.message : String(error)})`;
       logger.warn("ManiaExchange API request failed", { url, error: String(error) });
       return null;
     }
   };
 
   return {
+    get lastError(): string | null {
+      return lastError;
+    },
+
     async getMapById(site: MxSite, mapId: number): Promise<MxMapSummary | null> {
       const key = `id:${site}:${mapId}`;
       const cached = getCached<MxMapSummary | null>(key);
       if (cached !== undefined) {
+        lastError = null;
         return cached;
       }
       const url = `${baseUrls[site]}/api/maps?fields=${MAP_FIELDS}&id=${Math.floor(mapId)}`;
       const json = await fetchJson(url);
-      const results = Array.isArray(json?.Results) ? json.Results : [];
+      if (!json) {
+        return null;
+      }
+      const results = Array.isArray(json.Results) ? json.Results : [];
       const summary = parseMapSummary(results[0]);
       setCached(key, summary);
       return summary;
@@ -162,11 +180,15 @@ export function createManiaExchangeClient(options: ManiaExchangeClientOptions): 
       const key = `uid:${site}:${uid}`;
       const cached = getCached<MxMapSummary | null>(key);
       if (cached !== undefined) {
+        lastError = null;
         return cached;
       }
       const url = `${baseUrls[site]}/api/maps?fields=${MAP_FIELDS}&uid=${encodeURIComponent(uid)}`;
       const json = await fetchJson(url);
-      const results = Array.isArray(json?.Results) ? json.Results : [];
+      if (!json) {
+        return null;
+      }
+      const results = Array.isArray(json.Results) ? json.Results : [];
       const summary = parseMapSummary(results[0]);
       setCached(key, summary);
       return summary;
@@ -181,11 +203,15 @@ export function createManiaExchangeClient(options: ManiaExchangeClientOptions): 
       const key = `replays:${site}:${id}:${count}`;
       const cached = getCached<MxWorldRecord[]>(key);
       if (cached !== undefined) {
+        lastError = null;
         return cached;
       }
       const url = `${baseUrls[site]}/api/replays?mapid=${id}&count=${count}`;
       const json = await fetchJson(url);
-      const results = Array.isArray(json?.Results) ? json.Results : [];
+      if (!json) {
+        return [];
+      }
+      const results = Array.isArray(json.Results) ? json.Results : [];
       const parsed: MxWorldRecord[] = [];
       for (const item of results) {
         if (typeof item !== "object" || item === null || Array.isArray(item)) {
@@ -229,11 +255,15 @@ export function createManiaExchangeClient(options: ManiaExchangeClientOptions): 
       const key = `wr:${site}:${id}`;
       const cached = getCached<MxWorldRecord | null>(key);
       if (cached !== undefined) {
+        lastError = null;
         return cached;
       }
       const url = `${baseUrls[site]}/api/replays?mapid=${id}&count=1`;
       const json = await fetchJson(url);
-      const results = Array.isArray(json?.Results) ? json.Results : [];
+      if (!json) {
+        return null;
+      }
+      const results = Array.isArray(json.Results) ? json.Results : [];
       const first = results[0];
       let wr: MxWorldRecord | null = null;
       if (typeof first === "object" && first !== null && !Array.isArray(first)) {
@@ -275,11 +305,15 @@ export function createManiaExchangeClient(options: ManiaExchangeClientOptions): 
       const key = `search:${site}:${cleaned.toLowerCase()}:${count}`;
       const cached = getCached<MxMapSummary[]>(key);
       if (cached !== undefined) {
+        lastError = null;
         return cached;
       }
       const url = `${baseUrls[site]}/api/maps?fields=${MAP_FIELDS}&name=${encodeURIComponent(cleaned)}&count=${count}`;
       const json = await fetchJson(url);
-      const results = Array.isArray(json?.Results) ? json.Results : [];
+      if (!json) {
+        return [];
+      }
+      const results = Array.isArray(json.Results) ? json.Results : [];
       const parsed = results.map(parseMapSummary).filter((m): m is MxMapSummary => m !== null);
       setCached(key, parsed);
       return parsed;

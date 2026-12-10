@@ -63,4 +63,6 @@ export interface RecordsWindowView {
   readonly closeAction: string;
   readonly prevAction?: string;
   readonly nextAction?: string;
+  readonly externalUrl?: string;
+  readonly externalUrlLabel?: string;
 }

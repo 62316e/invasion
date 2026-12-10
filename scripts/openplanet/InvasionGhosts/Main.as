@@ -1,8 +1,8 @@
 [Setting category="General" name="Enabled"]
 bool S_Enabled = true;
 
-[Setting category="General" name="Invasion API Base URL"]
-string S_ApiBaseUrl = "http://srv4.skorlok.com:8080";
+[Setting category="General" name="Invasion API Base URL (blank = auto-detect)"]
+string S_ApiBaseUrl = "";
 
 [Setting category="General" name="Auto-load best ghost on map change"]
 bool S_AutoLoadBest = false;
@@ -16,6 +16,7 @@ bool S_ShowOverlay = false;
 string g_lastMapUid = "";
 string g_lastHandledReqKey = "";
 bool g_autoLoadedForMap = false;
+string g_detectedApiUrl = "";
 string g_activeLabel = "";
 string g_activeUrl = "";
 string g_statusText = "Idle";
@@ -116,9 +117,98 @@ void OnDisabled() {
     ClearActiveGhost(cast<CTrackMania>(GetApp()));
 }
 
+string NormalizeDetectedUrl(const string &in rawVal) {
+    string val = rawVal.Trim();
+    if (val.StartsWith("inv_api:")) {
+        val = val.SubStr(8).Trim();
+    }
+    val = TrimTrailingSlash(val);
+    if (val.StartsWith("http://") || val.StartsWith("https://")) {
+        return val;
+    }
+    return "";
+}
+
+string ExtractApiUrlFromPage(CGameManialinkPage@ page) {
+    if (page is null) return "";
+    auto ctrl = page.GetFirstChild("inv_api_url");
+    if (ctrl is null) return "";
+    auto lbl = cast<CGameManialinkLabel>(ctrl);
+    if (lbl is null) return "";
+    return NormalizeDetectedUrl(string(lbl.Value));
+}
+
+string FindApiUrlInControl(CControlBase@ node, uint depth = 0) {
+    if (node is null || depth > 18) return "";
+    auto lbl = cast<CControlLabel>(node);
+    if (lbl !is null) {
+        string text = string(lbl.Label);
+        if (text.StartsWith("inv_api:")) {
+            string u = NormalizeDetectedUrl(text);
+            if (u.Length > 0) return u;
+        }
+        string id = string(node.IdName);
+        if (id == "inv_api_url" || id.EndsWith("inv_api_url")) {
+            string u = NormalizeDetectedUrl(text);
+            if (u.Length > 0) return u;
+        }
+    }
+    auto container = cast<CControlContainer>(node);
+    if (container !is null) {
+        auto childs = container.Childs;
+        for (uint i = 0; i < childs.Length; i++) {
+            string found = FindApiUrlInControl(childs[i], depth + 1);
+            if (found.Length > 0) return found;
+        }
+    }
+    return "";
+}
+
+string ResolveApiBaseUrl(CTrackMania@ app) {
+    string manual = TrimTrailingSlash(S_ApiBaseUrl);
+    if (manual.Length > 0) {
+        return manual;
+    }
+    string found = "";
+    if (app !is null) {
+        if (app.CurrentPlayground !is null && app.CurrentPlayground.Interface !is null) {
+            auto iface = app.CurrentPlayground.Interface;
+            if (found.Length == 0 && iface.ManialinkPage !is null) {
+                found = FindApiUrlInControl(iface.ManialinkPage);
+            }
+            if (found.Length == 0 && iface.InterfaceRoot !is null) {
+                found = FindApiUrlInControl(iface.InterfaceRoot);
+            }
+            if (found.Length == 0 && iface.ManialinkScriptHandler !is null) {
+                found = ExtractApiUrlFromPage(iface.ManialinkScriptHandler.Page);
+            }
+            if (found.Length == 0 && iface.ManialinkScriptHandlerBasic !is null) {
+                found = ExtractApiUrlFromPage(iface.ManialinkScriptHandlerBasic.Page);
+            }
+        }
+        if (found.Length == 0 && app.Network !is null && app.Network.ClientManiaAppPlayground !is null) {
+            auto layers = app.Network.ClientManiaAppPlayground.UILayers;
+            for (uint i = 0; i < layers.Length; i++) {
+                auto layer = layers[i];
+                if (layer is null) continue;
+                found = ExtractApiUrlFromPage(layer.LocalPage);
+                if (found.Length > 0) break;
+            }
+        }
+    }
+    if (found.Length > 0) {
+        if (g_detectedApiUrl != found) {
+            g_detectedApiUrl = found;
+            print("[InvasionReplays] Auto-detected API: " + found);
+        }
+        return found;
+    }
+    return g_detectedApiUrl;
+}
+
 void ReportGhostStatus(CTrackMania@ app, const string &in reqKey, bool ok, const string &in label, const string &in message) {
     if (reqKey.Length == 0) return;
-    string baseUrl = TrimTrailingSlash(S_ApiBaseUrl);
+    string baseUrl = ResolveApiBaseUrl(app);
     if (baseUrl.Length == 0) return;
     string login = GetLocalLogin(app);
     if (login.Length == 0) return;
@@ -258,8 +348,11 @@ void LoadGhostFromUrl(CTrackMania@ app, const string &in url, const string &in l
 }
 
 void PollInvasionApi(CTrackMania@ app, const string &in mapUid, const string &in login, const string &in serverLogin) {
-    string baseUrl = TrimTrailingSlash(S_ApiBaseUrl);
-    if (baseUrl.Length == 0) return;
+    string baseUrl = ResolveApiBaseUrl(app);
+    if (baseUrl.Length == 0) {
+        g_statusText = "Waiting for Invasion server";
+        return;
+    }
 
     string endpoint = baseUrl + "/api/ghost?login=" + Net::UrlEncode(login);
     if (serverLogin.Length > 0) {
@@ -365,6 +458,9 @@ void RenderInterface() {
         S_Enabled = UI::Checkbox("Enabled", S_Enabled);
         S_AutoLoadBest = UI::Checkbox("Auto-load best ghost", S_AutoLoadBest);
         UI::Separator();
+        string shownApi = TrimTrailingSlash(S_ApiBaseUrl);
+        if (shownApi.Length == 0) shownApi = g_detectedApiUrl;
+        UI::Text("Server: " + (shownApi.Length > 0 ? shownApi : "Auto-detecting..."));
         UI::Text("Status: " + g_statusText);
         if (g_activeLabel.Length > 0) {
             UI::Text("Active: " + g_activeLabel);
@@ -420,6 +516,7 @@ void Main() {
         if (!inPlayground || mapUid.Length == 0) {
             if (g_lastMapUid.Length > 0) {
                 g_lastMapUid = "";
+                g_detectedApiUrl = "";
                 g_autoLoadedForMap = false;
                 @g_activeGhost = null;
                 g_activeLabel = "";

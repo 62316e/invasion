@@ -34,13 +34,36 @@ interface ServerDediState {
 
 const PAGE_SIZE = 13;
 
+function readReplayBestTimeMs(bytes: Uint8Array): number | null {
+  if (bytes.length < 32) {
+    return null;
+  }
+  const head = Buffer.from(bytes.subarray(0, Math.min(bytes.length, 4096))).toString("latin1");
+  const match = /<times[^>]*\bbest="(\d+)"/i.exec(head);
+  if (!match) {
+    return null;
+  }
+  const ms = Number.parseInt(match[1] ?? "", 10);
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
 export const dedimaniaPlugin = definePlugin({
   name: "dedimania",
   setup(sdk) {
     const stateByServer = new Map<string, ServerDediState>();
     const wrStore = createDedimaniaWrStore(sdk.db);
-    const fetchWebStats = createDedimaniaWebStatsFetcher();
-    const checkPlayerMapRecord = createDedimaniaMapRecordChecker();
+    let lastWebStatsError: string | null = null;
+    const fetchWebStats = createDedimaniaWebStatsFetcher({
+      onError: (reason, url) => {
+        lastWebStatsError = reason;
+        sdk.logger.warn("Dedimania web stats request failed", { reason, url });
+      },
+    });
+    const checkPlayerMapRecord = createDedimaniaMapRecordChecker({
+      onError: (reason, url) => {
+        sdk.logger.warn("Dedimania per-map record check failed", { reason, url });
+      },
+    });
 
     for (const server of sdk.servers.list()) {
       const dediCfg = server.config.dedimania;
@@ -54,6 +77,24 @@ export const dedimaniaPlugin = definePlugin({
         codec: sdk.xmlRpcCodec,
         logger: sdk.logger.child({ serverId: server.id, plugin: "dedimania" }),
         toolVersion: sdk.version,
+        onSubmitError: (info) => {
+          const t = sdk.getTheme(server.id);
+          void server
+            .sendChat(
+              `${t.chat.error}Dedimania could not save records for ${sdk.formatMap(info.mapName, t.chat.error)}: ${t.chat.text}${info.reason}`
+            )
+            .catch((err) => {
+              sdk.logger.debug("Dedimania chat error notice failed", { serverId: server.id, error: String(err) });
+            });
+        },
+        onWarning: (info) => {
+          const t = sdk.getTheme(server.id);
+          void server
+            .sendChat(`${t.chat.warning}Dedimania warning (${info.method}): ${t.chat.text}${info.error}`)
+            .catch((err) => {
+              sdk.logger.debug("Dedimania chat warning notice failed", { serverId: server.id, error: String(err) });
+            });
+        },
       });
       stateByServer.set(server.id, {
         client,
@@ -202,6 +243,34 @@ export const dedimaniaPlugin = definePlugin({
       }
     };
 
+    const syncRankingsFromServer = async (server: ServerHandle, st: ServerDediState): Promise<void> => {
+      if (!server.getCurrentRankings) {
+        return;
+      }
+      const rankings = await server.getCurrentRankings();
+      for (const r of rankings) {
+        if (
+          r.bestTime <= 5000 ||
+          r.bestTime > 10800000 ||
+          r.bestCheckpoints.length === 0 ||
+          r.bestCheckpoints[r.bestCheckpoints.length - 1] !== r.bestTime
+        ) {
+          continue;
+        }
+        const existing = st.mapBestRuns.get(r.login);
+        if (!existing || r.bestTime < existing.best) {
+          st.mapBestRuns.set(r.login, {
+            login: r.login,
+            best: r.bestTime,
+            checkpoints: [...r.bestCheckpoints],
+          });
+        }
+        if (st.mapBestTime === null || r.bestTime < st.mapBestTime) {
+          st.mapBestTime = r.bestTime;
+        }
+      }
+    };
+
     const flushTimes = async (
       server: ServerHandle,
       st: ServerDediState,
@@ -210,21 +279,42 @@ export const dedimaniaPlugin = definePlugin({
       if (!st.client.isOpen || !finishedMap) {
         return;
       }
+      await syncRankingsFromServer(server, st);
+      let submittedCount = 0;
       if (st.mapBestRuns.size > 0) {
         const times = [...st.mapBestRuns.values()].sort((a, b) => a.best - b.best);
         const bestEntry = times[0];
         let vReplay = st.capturedVReplay;
-        if (bestEntry && vReplay.length === 0) {
+        const capturedMs = readReplayBestTimeMs(vReplay);
+        const needsRefresh =
+          bestEntry !== undefined &&
+          (vReplay.length === 0 || (capturedMs !== null && capturedMs !== bestEntry.best));
+        if (bestEntry && needsRefresh) {
           try {
-            vReplay = await server.getValidationReplay(bestEntry.login);
+            const fresh = await server.getValidationReplay(bestEntry.login);
+            if (fresh.length > 0) {
+              vReplay = fresh;
+            }
           } catch (error) {
-            sdk.logger.warn("GetValidationReplay failed for Dedimania submission", {
-              serverId: server.id,
-              error: String(error),
-            });
+            const reason = error instanceof Error ? error.message : String(error);
+            await sdk.reportPluginError(
+              server.id,
+              "dedimania",
+              `Could not fetch validation replay for ${finishedMap.name}: ${reason}`,
+              { level: "warn", error }
+            );
           }
         }
+        if (vReplay.length === 0 && bestEntry) {
+          await sdk.reportPluginError(
+            server.id,
+            "dedimania",
+            `Dedimania records for ${finishedMap.name} could not be saved: server returned empty validation replay.`,
+            { level: "warn" }
+          );
+        }
         if (vReplay.length > 0) {
+          submittedCount = times.length;
           st.client.stagePendingTimes({
             map: {
               uid: finishedMap.uid,
@@ -240,6 +330,10 @@ export const dedimaniaPlugin = definePlugin({
             vReplay,
             top1GReplay: st.capturedGReplay.length > 0 ? st.capturedGReplay : undefined,
           });
+          st.mapBestRuns.clear();
+          st.mapBestTime = null;
+          st.capturedVReplay = new Uint8Array(0);
+          st.capturedGReplay = new Uint8Array(0);
         }
       }
       const flushed = await st.client.flushPending(finishedMap.uid);
@@ -249,6 +343,12 @@ export const dedimaniaPlugin = definePlugin({
           mapUid: finishedMap.uid,
           batches: flushed,
         });
+        if (submittedCount > 0) {
+          const t = sdk.getTheme(server.id);
+          await server.sendChat(
+            `${t.chat.success}Dedimania saved ${submittedCount} time${submittedCount === 1 ? "" : "s"} for ${sdk.formatMap(finishedMap.name, t.chat.success)}.`
+          );
+        }
       }
     };
 
@@ -256,6 +356,7 @@ export const dedimaniaPlugin = definePlugin({
       const st = stateByServer.get(server.id);
       if (!st) return;
       await refreshForCurrentMap(server, st);
+      await syncRankingsFromServer(server, st);
       if (!st.keepaliveTimer) {
         st.keepaliveTimer = setInterval(() => {
           const snap = server.snapshot();
@@ -320,6 +421,15 @@ export const dedimaniaPlugin = definePlugin({
         });
     });
 
+    sdk.events.on("phaseChange", async ({ server, to }) => {
+      if (to !== "podium") {
+        return;
+      }
+      const st = stateByServer.get(server.id);
+      if (!st) return;
+      await flushTimes(server, st, server.snapshot().currentMap);
+    });
+
     sdk.events.on("mapEnd", async ({ server, finishedMap }) => {
       const st = stateByServer.get(server.id);
       if (!st) return;
@@ -381,21 +491,26 @@ export const dedimaniaPlugin = definePlugin({
       }
 
       if (st.capturedVReplay.length > 0) {
-        st.client.stagePendingTimes({
-          map: {
-            uid: map.uid,
-            name: map.name,
-            environment: map.environment,
-            author: map.author,
-            nbCheckpoints: map.nbCheckpoints,
-            nbLaps: map.nbLaps,
-            authorTime: map.authorTime,
-          },
-          gameMode: "TA",
-          times: [...st.mapBestRuns.values()],
-          vReplay: st.capturedVReplay,
-          top1GReplay: st.capturedGReplay.length > 0 ? st.capturedGReplay : undefined,
-        });
+        const sortedRuns = [...st.mapBestRuns.values()].sort((a, b) => a.best - b.best);
+        const topRun = sortedRuns[0];
+        const replayMs = readReplayBestTimeMs(st.capturedVReplay);
+        if (topRun && (replayMs === null || replayMs === topRun.best)) {
+          st.client.stagePendingTimes({
+            map: {
+              uid: map.uid,
+              name: map.name,
+              environment: map.environment,
+              author: map.author,
+              nbCheckpoints: map.nbCheckpoints,
+              nbLaps: map.nbLaps,
+              authorTime: map.authorTime,
+            },
+            gameMode: "TA",
+            times: sortedRuns,
+            vReplay: st.capturedVReplay,
+            top1GReplay: st.capturedGReplay.length > 0 ? st.capturedGReplay : undefined,
+          });
+        }
       }
 
       if (dediResult) {
@@ -467,6 +582,10 @@ export const dedimaniaPlugin = definePlugin({
       const currentPage = Math.max(1, Math.min(totalPages, page));
       const start = (currentPage - 1) * PAGE_SIZE;
       const t = sdk.getTheme(server.id);
+      const currentMap = server.snapshot().currentMap;
+      const dediUrl = currentMap
+        ? `http://dedimania.net/tm2stats/?do=stat&Envir=${encodeURIComponent(currentMap.environment)}&RecOrder3=REC-ASC&UId=${encodeURIComponent(currentMap.uid)}&Show=RECORDS`
+        : undefined;
 
       const node = renderRecordsWindow({
         title: `Dedimania Records (${all.length})`,
@@ -480,6 +599,8 @@ export const dedimaniaPlugin = definePlugin({
         closeAction: "inv:win:close",
         prevAction: currentPage > 1 ? `inv:win:dedi:${currentPage - 1}` : undefined,
         nextAction: currentPage < totalPages ? `inv:win:dedi:${currentPage + 1}` : undefined,
+        externalUrl: dediUrl,
+        externalUrlLabel: "DEDIMANIA",
       });
 
       await sdk.hud.openWindow(server, login, "DedimaniaWindow", node);
@@ -592,6 +713,7 @@ export const dedimaniaPlugin = definePlugin({
         const maps = sdk.services.get<MapStore>("maps");
         const poolUids = maps?.getServerPool(cmd.serverId).map((m) => m.uid);
         const serverWrs = wrStore.getPlayerWrCount(target, poolUids && poolUids.length > 0 ? poolUids : undefined);
+        lastWebStatsError = null;
         const web = await fetchWebStats(target);
         const label = sdk.formatPlayer(cmd.serverId, target, t.chat.text);
         if (web) {
@@ -600,8 +722,9 @@ export const dedimaniaPlugin = definePlugin({
           );
           return;
         }
+        const errSuffix = lastWebStatsError ? `dedimania.net error: ${lastWebStatsError}` : "global web stats unavailable";
         await cmd.reply(
-          `${t.chat.recordDedi}Dedimania Stats${t.chat.text} (${label}): ${t.chat.accent}${serverWrs} WR${t.chat.text} on this server's cached maps ${t.chat.muted}(global web stats unavailable)`
+          `${t.chat.recordDedi}Dedimania Stats${t.chat.text} (${label}): ${t.chat.accent}${serverWrs} WR${t.chat.text} on this server's cached maps ${t.chat.warning}(${errSuffix})`
         );
       },
     });

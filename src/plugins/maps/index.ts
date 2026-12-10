@@ -306,11 +306,13 @@ export const mapsPlugin = definePlugin({
           `Next jukeboxed map: ${mapLabel} ${t.chat.muted}(requested by ${playerLabel}${t.chat.muted})`
         );
       } catch (error) {
-        sdk.logger.warn("ChooseNextMap failed for jukebox entry", {
-          serverId: server.id,
-          fileName: queued.fileName,
-          error: String(error),
-        });
+        const reason = error instanceof Error ? error.message : String(error);
+        await sdk.reportPluginError(
+          server.id,
+          "maps",
+          `Failed to queue jukebox map ${queued.mapName}: ${reason}`,
+          { level: "warn", error }
+        );
       }
     });
 
@@ -711,7 +713,11 @@ export const mapsPlugin = definePlugin({
           await cmd.reply(`${t.chat.info}Searching ManiaExchange for "${query}"...`);
           const results = await maniaExchange.searchMaps(site, query, 8);
           if (results.length === 0) {
-            await cmd.reply(`${t.chat.warning}No MX maps found for "${query}".`);
+            if (maniaExchange.lastError) {
+              await cmd.reply(`${t.chat.error}${maniaExchange.lastError}`);
+            } else {
+              await cmd.reply(`${t.chat.warning}No MX maps found for "${query}".`);
+            }
             return;
           }
           const listing = results
@@ -730,7 +736,11 @@ export const mapsPlugin = definePlugin({
           await cmd.reply(`${t.chat.info}Looking up current map on ManiaExchange...`);
           const info = await maniaExchange.getMapByUid(site, current.uid);
           if (!info) {
-            await cmd.reply(`${t.chat.muted}Current map was not found on ManiaExchange.`);
+            if (maniaExchange.lastError) {
+              await cmd.reply(`${t.chat.error}${maniaExchange.lastError}`);
+            } else {
+              await cmd.reply(`${t.chat.muted}Current map was not found on ManiaExchange.`);
+            }
             return;
           }
           await cmd.reply(
@@ -818,7 +828,11 @@ export const mapsPlugin = definePlugin({
         };
         const candidates = await maniaExchange.getRandomMaps(site, opts);
         if (candidates.length === 0) {
-          await cmd.reply(`${t.chat.warning}No random MX maps matched your filters.`);
+          if (maniaExchange.lastError) {
+            await cmd.reply(`${t.chat.error}${maniaExchange.lastError}`);
+          } else {
+            await cmd.reply(`${t.chat.warning}No random MX maps matched your filters.`);
+          }
           return;
         }
 
@@ -839,17 +853,26 @@ export const mapsPlugin = definePlugin({
         });
 
         const list: typeof preFiltered = [];
+        let dediVerifyFailures = 0;
         for (const candidate of preFiltered) {
           if (noDedi && dediSvc?.hasPlayerRecordOnMap) {
             const hasRec = await dediSvc.hasPlayerRecordOnMap(cmd.login, candidate.mapUid);
             if (hasRec === true) {
               continue;
             }
+            if (hasRec === null) {
+              dediVerifyFailures++;
+            }
           }
           list.push(candidate);
           if (list.length >= 2) {
             break;
           }
+        }
+        if (dediVerifyFailures > 0) {
+          await cmd.reply(
+            `${t.chat.warning}Dedimania web check unreachable for ${dediVerifyFailures} candidate(s); nodedi filter could not verify all maps.`
+          );
         }
 
         if (list.length === 0) {
@@ -925,7 +948,11 @@ export const mapsPlugin = definePlugin({
         await cmd.reply(`${t.chat.info}Fetching ManiaExchange mappack #${packId}...`);
         const packMaps = await maniaExchange.getMapPackMaps(site, packId);
         if (packMaps.length === 0) {
-          await cmd.reply(`${t.chat.warning}MX mappack #${packId} not found or empty.`);
+          if (maniaExchange.lastError) {
+            await cmd.reply(`${t.chat.error}${maniaExchange.lastError}`);
+          } else {
+            await cmd.reply(`${t.chat.warning}MX mappack #${packId} not found or empty.`);
+          }
           return;
         }
         await cmd.reply(
@@ -986,7 +1013,11 @@ export const mapsPlugin = definePlugin({
         await cmd.reply(`${t.chat.info}Looking up current map on ManiaExchange...`);
         const info = await maniaExchange.getMapByUid(site, current.uid);
         if (!info) {
-          await cmd.reply(`${t.chat.warning}Current map was not found on ManiaExchange.`);
+          if (maniaExchange.lastError) {
+            await cmd.reply(`${t.chat.error}${maniaExchange.lastError}`);
+          } else {
+            await cmd.reply(`${t.chat.warning}Current map was not found on ManiaExchange.`);
+          }
           return;
         }
         await addMapFromMx(cmd.serverId, cmd.login, String(info.mapId), cmd.reply, cmd.broadcast);

@@ -38,6 +38,7 @@ export interface MxRandomOptions {
 }
 
 export interface ManiaExchangeClient {
+  readonly lastError?: string | null;
   getMapById(site: MxSite, mapId: number): Promise<MxMapSummary | null>;
   getMapByUid(site: MxSite, uid: string): Promise<MxMapSummary | null>;
   getWorldRecord(site: MxSite, mapId: number): Promise<MxWorldRecord | null>;

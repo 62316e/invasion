@@ -227,7 +227,7 @@ export function renderRecordsWindow(view: RecordsWindowView): ManiaLinkNode {
     <frame pos={`${left} ${top}`} z-index={30}>
       <RoundedCard width={w} height={h} theme={theme} assetsBaseUrl={assetsBaseUrl} opacity={BRAND_UI.windowOpacity}>
         <RoundedHeader
-          width={w - 8.5}
+          width={view.externalUrl ? w - 34.5 : w - 8.5}
           height={7.6}
           title={view.title}
           titleColorHex={titleHex}
@@ -235,6 +235,23 @@ export function renderRecordsWindow(view: RecordsWindowView): ManiaLinkNode {
           theme={theme}
           assetsBaseUrl={assetsBaseUrl}
         />
+        {view.externalUrl ? (
+          <ActionButton
+            posX={w - 34.2}
+            posY={-1.6}
+            width={24.8}
+            height={6.8}
+            label={view.externalUrlLabel ?? "OPEN WEB"}
+            labelColorHex={titleHex}
+            icon="globe"
+            iconColorHex={titleHex}
+            theme={theme}
+            assetsBaseUrl={assetsBaseUrl}
+            url={view.externalUrl}
+            textSize={0.9}
+            zIndex={4}
+          />
+        ) : null}
         <ActionButton
           posX={w - 8.4}
           posY={-1.6}

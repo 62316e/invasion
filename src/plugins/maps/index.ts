@@ -56,24 +56,43 @@ export const mapsPlugin = definePlugin({
 
     const mxWrByServer = new Map<string, { mapUid: string; mapId: number | null; site: MxSite; wr: MxWorldRecord | null }>();
 
-    const refreshMxWr = (server: ServerHandle, mapUid: string | null): void => {
+    const extractMxIdFromFileName = (fileName: string | undefined): number | null => {
+      if (!fileName) {
+        return null;
+      }
+      const match = /(?:^|[\\/])mx_(\d+)\.map\.gbx$/i.exec(fileName.trim());
+      if (!match?.[1]) {
+        return null;
+      }
+      const id = Number.parseInt(match[1], 10);
+      return Number.isFinite(id) && id > 0 ? id : null;
+    };
+
+    const refreshMxWr = (server: ServerHandle, mapUid: string | null, fileName?: string): void => {
       if (!mapUid) {
         mxWrByServer.delete(server.id);
         return;
       }
       const site = server.snapshot().mxSite;
-      mxWrByServer.set(server.id, { mapUid, mapId: null, site, wr: null });
+      const initialMapId = extractMxIdFromFileName(fileName ?? server.snapshot().currentMap?.fileName);
+      mxWrByServer.set(server.id, { mapUid, mapId: initialMapId, site, wr: null });
       void maniaExchange
         .getMapByUid(site, mapUid)
         .then(async (info) => {
-          if (!info || server.snapshot().currentMap?.uid !== mapUid) {
-            return;
-          }
-          const wr = await maniaExchange.getWorldRecord(site, info.mapId);
           if (server.snapshot().currentMap?.uid !== mapUid) {
             return;
           }
-          mxWrByServer.set(server.id, { mapUid, mapId: info.mapId, site, wr });
+          const resolvedId = info?.mapId ?? initialMapId;
+          if (!resolvedId) {
+            return;
+          }
+          mxWrByServer.set(server.id, { mapUid, mapId: resolvedId, site, wr: null });
+          await sdk.hud.renderServer(server);
+          const wr = await maniaExchange.getWorldRecord(site, resolvedId);
+          if (server.snapshot().currentMap?.uid !== mapUid) {
+            return;
+          }
+          mxWrByServer.set(server.id, { mapUid, mapId: resolvedId, site, wr });
           await sdk.hud.renderServer(server);
         })
         .catch((error) => {
@@ -394,7 +413,7 @@ export const mapsPlugin = definePlugin({
         });
       }
       await syncJukeboxHead(server);
-      refreshMxWr(server, currentMap?.uid ?? null);
+      refreshMxWr(server, currentMap?.uid ?? null, currentMap?.fileName);
     });
 
     sdk.events.on("mapBegin", async ({ server, map }) => {
@@ -409,7 +428,7 @@ export const mapsPlugin = definePlugin({
         });
       }
       await syncJukeboxHead(server);
-      refreshMxWr(server, map?.uid ?? null);
+      refreshMxWr(server, map?.uid ?? null, map?.fileName);
     });
 
     sdk.events.on("phaseChange", async ({ server, to }) => {
@@ -446,10 +465,16 @@ export const mapsPlugin = definePlugin({
           map && cachedWr && cachedWr.mapUid === map.uid && cachedWr.wr
             ? formatRaceTime(cachedWr.wr.timeMs)
             : undefined;
-        const mxPageUrl =
+        const resolvedMapId =
           map && cachedWr && cachedWr.mapUid === map.uid && cachedWr.mapId
-            ? `https://${cachedWr.site}.mania.exchange/maps/${cachedWr.mapId}`
-            : undefined;
+            ? cachedWr.mapId
+            : extractMxIdFromFileName(map?.fileName);
+        const mxSite = runtime.snapshot().mxSite;
+        const mxPageUrl = map
+          ? resolvedMapId
+            ? `https://${mxSite}.mania.exchange/maps/${resolvedMapId}`
+            : `https://${mxSite}.mania.exchange/mapsearch?name=${encodeURIComponent(sdk.chat.stripFormatting(map.name))}`
+          : undefined;
         return renderMapInfoWidget({
           mapName: map ? map.name : "No Map",
           author: map ? resolveAuthor(runtime.id, map.author, map.authorNick, map.uid) : "-",
@@ -883,6 +908,8 @@ export const mapsPlugin = definePlugin({
       },
     });
 
+    const rmxInFlightByServer = new Set<string>();
+
     sdk.chat.register({
       name: "rmx",
       aliases: ["mxrandom"],
@@ -899,6 +926,10 @@ export const mapsPlugin = definePlugin({
         }
         if (!maniaExchange.getRandomMaps) {
           await cmd.reply(`${t.chat.error}Random ManiaExchange lookup is not supported by this MX client.`);
+          return;
+        }
+        if (rmxInFlightByServer.has(cmd.serverId)) {
+          await cmd.reply(`${t.chat.warning}A random MX search is already in progress.`);
           return;
         }
 
@@ -935,122 +966,159 @@ export const mapsPlugin = definePlugin({
 
         const site = server.snapshot().mxSite;
         const filterSummary = cmd.args.length > 0 ? ` (${cmd.args.join(" ")})` : "";
+        rmxInFlightByServer.add(cmd.serverId);
         await cmd.reply(
           `${t.chat.info}Searching ManiaExchange for a random ${env ? `${env} ` : ""}map${filterSummary}...`
         );
-        const opts: MxRandomOptions = {
-          environment: env,
-          minLengthMs,
-          maxLengthMs,
-          author,
-          minAwards,
-          count: noDedi || onlyNew ? 8 : 5,
-        };
-        const candidates = await maniaExchange.getRandomMaps(site, opts);
-        if (candidates.length === 0) {
-          if (maniaExchange.lastError) {
-            await cmd.reply(`${t.chat.error}${maniaExchange.lastError}`);
-          } else {
-            await cmd.reply(`${t.chat.warning}No random MX maps matched your filters.`);
-          }
-          return;
-        }
-
-        const poolUids = new Set(maps.getServerPool(cmd.serverId).map((m) => m.uid));
-        const localRecs = sdk.services.get<LocalRecordStore>("local-records");
-        const dediSvc = sdk.services.get<DedimaniaService>("dedimania");
-        const playerDediUids = noDedi && dediSvc?.getPlayerKnownUids ? await dediSvc.getPlayerKnownUids(cmd.login) : null;
-
-        const preFiltered = candidates.filter((m) => {
-          if (onlyNew) {
-            if (poolUids.has(m.mapUid)) return false;
-            if (localRecs?.hasAnyRecord?.(m.mapUid, cmd.login)) return false;
-          }
-          if (noDedi && playerDediUids?.has(m.mapUid)) {
-            return false;
-          }
-          return true;
-        });
-
-        const list: typeof preFiltered = [];
-        let dediVerifyFailures = 0;
-        for (const candidate of preFiltered) {
-          if (noDedi && dediSvc?.hasPlayerRecordOnMap) {
-            const hasRec = await dediSvc.hasPlayerRecordOnMap(cmd.login, candidate.mapUid);
-            if (hasRec === true) {
-              continue;
-            }
-            if (hasRec === null) {
-              dediVerifyFailures++;
-            }
-          }
-          list.push(candidate);
-          if (list.length >= 4) {
-            break;
-          }
-        }
-        if (dediVerifyFailures > 0) {
-          await cmd.reply(
-            `${t.chat.warning}Dedimania web check unreachable for ${dediVerifyFailures} candidate(s); nodedi filter could not verify all maps.`
-          );
-        }
-
-        if (list.length === 0) {
-          await cmd.reply(`${t.chat.warning}No random MX map passed your nodedi/new filters. Try again.`);
-          return;
-        }
-
-        let lastError = "No valid GBX candidate downloaded";
-        for (const pick of list.slice(0, 5)) {
-          const dl = await maniaExchange.downloadMap(site, pick.mapId);
-          if (!dl.ok || !dl.bytes) {
-            lastError = dl.reason ?? `MX #${pick.mapId} download failed`;
-            continue;
-          }
-          const header = maps.parseGbxHeader(dl.bytes);
-          if (!header) {
-            lastError = `MX #${pick.mapId} has unreadable GBX header`;
-            continue;
-          }
-          if (header.nbCheckpoints === 1) {
-            lastError = `MX #${pick.mapId} has no checkpoints`;
-            continue;
-          }
-          const relPath = `Downloaded/mx_${pick.mapId}.Map.Gbx`;
+        const getRandomMaps = maniaExchange.getRandomMaps;
+        void (async () => {
           try {
-            const added = await server.addMapFromBytes(relPath, dl.bytes);
-            if (added) {
-              maps.upsertMaps([
-                {
-                  ...added,
-                  authorNick: added.authorNick ?? header.authorNick,
-                  nameStripped: sdk.chat.stripFormatting(added.name),
-                },
-              ]);
-              const existingUids = maps.getServerPool(server.id).map((m) => m.uid);
-              if (!existingUids.includes(added.uid)) {
-                maps.syncServerPool(server.id, [...existingUids, added.uid]);
+            const poolUids = new Set(maps.getServerPool(cmd.serverId).map((m) => m.uid));
+            const localRecs = sdk.services.get<LocalRecordStore>("local-records");
+            const dediSvc = sdk.services.get<DedimaniaService>("dedimania");
+            const playerDediUids =
+              noDedi && dediSvc?.getPlayerKnownUids ? await dediSvc.getPlayerKnownUids(cmd.login) : null;
+
+            const maxAttempts = 10;
+            const maxDrawRounds = 6;
+            const triedIds = new Set<number>();
+            let attempts = 0;
+            let dediVerifyFailures = 0;
+            let lastError = "No valid GBX candidate downloaded";
+            let mxFetchError: string | null = null;
+            let sawAnyCandidate = false;
+
+            for (let round = 0; round < maxDrawRounds && attempts < maxAttempts; round++) {
+              const opts: MxRandomOptions = {
+                environment: env,
+                minLengthMs,
+                maxLengthMs,
+                author,
+                minAwards,
+                count: noDedi || onlyNew ? 6 : 4,
+              };
+              const candidates = await getRandomMaps(site, opts);
+              if (candidates.length === 0) {
+                if (maniaExchange.lastError) {
+                  mxFetchError = maniaExchange.lastError;
+                  break;
+                }
+                continue;
+              }
+              sawAnyCandidate = true;
+
+              for (const pick of candidates) {
+                if (attempts >= maxAttempts) {
+                  break;
+                }
+                if (triedIds.has(pick.mapId)) {
+                  continue;
+                }
+                triedIds.add(pick.mapId);
+
+                if (onlyNew) {
+                  if (poolUids.has(pick.mapUid)) continue;
+                  if (localRecs?.hasAnyRecord?.(pick.mapUid, cmd.login)) continue;
+                }
+                if (noDedi && playerDediUids?.has(pick.mapUid)) {
+                  continue;
+                }
+                if (noDedi && dediSvc?.hasPlayerRecordOnMap) {
+                  const hasRec = await dediSvc.hasPlayerRecordOnMap(cmd.login, pick.mapUid);
+                  if (hasRec === true) {
+                    continue;
+                  }
+                  if (hasRec === null) {
+                    dediVerifyFailures++;
+                  }
+                }
+
+                attempts++;
+                const dl = await maniaExchange.downloadMap(site, pick.mapId);
+                if (!dl.ok || !dl.bytes) {
+                  lastError = dl.reason ?? `MX #${pick.mapId} download failed`;
+                  continue;
+                }
+                const header = maps.parseGbxHeader(dl.bytes);
+                if (!header) {
+                  lastError = `MX #${pick.mapId} has unreadable GBX header`;
+                  continue;
+                }
+                if (header.nbCheckpoints === 1) {
+                  lastError = `MX #${pick.mapId} has no checkpoints`;
+                  continue;
+                }
+                const relPath = `Downloaded/mx_${pick.mapId}.Map.Gbx`;
+                try {
+                  const added = await server.addMapFromBytes(relPath, dl.bytes);
+                  if (added) {
+                    maps.upsertMaps([
+                      {
+                        ...added,
+                        authorNick: added.authorNick ?? header.authorNick,
+                        nameStripped: sdk.chat.stripFormatting(added.name),
+                      },
+                    ]);
+                    const existingUids = maps.getServerPool(server.id).map((m) => m.uid);
+                    if (!existingUids.includes(added.uid)) {
+                      maps.syncServerPool(server.id, [...existingUids, added.uid]);
+                    }
+                  }
+                  const mapUid = added?.uid ?? header.uid;
+                  const mapName = added?.name || header.name || pick.name;
+                  const fileName = added?.fileName || relPath;
+                  maps.enqueueJukebox(cmd.serverId, { mapUid, fileName, mapName, requestedBy: cmd.login });
+                  await syncJukeboxHead(server);
+                  if (dediVerifyFailures > 0) {
+                    await cmd.reply(
+                      `${t.chat.warning}Dedimania web check unreachable for ${dediVerifyFailures} candidate(s); nodedi filter could not verify all maps.`
+                    );
+                  }
+                  await cmd.broadcast(
+                    `${sdk.formatPlayer(cmd.serverId, cmd.login)} added random MX map ${sdk.formatMap(mapName, t.chat.text)} ${t.chat.muted}(MX #${pick.mapId}${env ? `, ${env}` : ""})${t.chat.text} to jukebox.`
+                  );
+                  await sdk.hud.renderServer(server);
+                  return;
+                } catch (error) {
+                  lastError = error instanceof Error ? error.message : String(error);
+                  sdk.logger.warn("RMX candidate add failed, trying next", {
+                    mapId: pick.mapId,
+                    error: lastError,
+                  });
+                }
               }
             }
-            const mapUid = added?.uid ?? header.uid;
-            const mapName = added?.name || header.name || pick.name;
-            const fileName = added?.fileName || relPath;
-            maps.enqueueJukebox(cmd.serverId, { mapUid, fileName, mapName, requestedBy: cmd.login });
-            await syncJukeboxHead(server);
-            await cmd.broadcast(
-              `${sdk.formatPlayer(cmd.serverId, cmd.login)} added random MX map ${sdk.formatMap(mapName, t.chat.text)} ${t.chat.muted}(MX #${pick.mapId}${env ? `, ${env}` : ""})${t.chat.text} to jukebox.`
+
+            if (dediVerifyFailures > 0) {
+              await cmd.reply(
+                `${t.chat.warning}Dedimania web check unreachable for ${dediVerifyFailures} candidate(s); nodedi filter could not verify all maps.`
+              );
+            }
+            if (attempts === 0) {
+              if (mxFetchError) {
+                await cmd.reply(`${t.chat.error}${mxFetchError}`);
+              } else if (!sawAnyCandidate) {
+                await cmd.reply(`${t.chat.warning}No random MX maps matched your filters.`);
+              } else {
+                await cmd.reply(`${t.chat.warning}No random MX map passed your nodedi/new filters. Try again.`);
+              }
+              return;
+            }
+            await cmd.reply(
+              `${t.chat.error}Failed to download/add a valid random MX map after ${attempts} attempt${attempts === 1 ? "" : "s"}: ${lastError}`
             );
-            await sdk.hud.renderServer(server);
-            return;
           } catch (error) {
-            lastError = error instanceof Error ? error.message : String(error);
-            sdk.logger.warn("RMX candidate add failed, trying next", {
-              mapId: pick.mapId,
-              error: lastError,
-            });
+            const reason = error instanceof Error ? error.message : String(error);
+            sdk.logger.warn("RMX search failed", { serverId: cmd.serverId, error: reason });
+            try {
+              await cmd.reply(`${t.chat.error}Random MX search failed: ${reason}`);
+            } catch (replyErr) {
+              sdk.logger.debug("RMX error reply skipped", { error: String(replyErr) });
+            }
+          } finally {
+            rmxInFlightByServer.delete(cmd.serverId);
           }
-        }
-        await cmd.reply(`${t.chat.error}Failed to download/add a valid random MX map: ${lastError}`);
+        })();
       },
     });
 

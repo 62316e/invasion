@@ -2,6 +2,12 @@
 
 All notable changes to **Invasion** are documented in this file.
 
+## [0.1.45] - 2026-12-11
+
+### Fixed
+- **Always-clickable MX link on Map Info widget:** Extracted MX map IDs directly from `mx_<id>.Map.Gbx` filenames, rendered the MX URL before awaiting WR lookup so a missing/timed-out WR never disables clicking `MX -`, and fell back to ManiaExchange map search when no MX ID is available.
+- **Multi-round `//rmx` retries on rejected maps:** Updated `//rmx` to retry up to 10 candidate downloads/validations across up to 6 fresh random MX draw rounds (skipping 0-CP maps, disabled downloads, and invalid GBX files automatically) and detached the search loop with a per-server in-flight guard so chat and finishes stay responsive.
+
 ## [0.1.44] - 2026-12-10
 
 ### Changed

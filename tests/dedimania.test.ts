@@ -194,6 +194,33 @@ describe("dedimania module", () => {
       ]);
 
       await waitFor(() => dediSvc?.getCachedRecords("dedi_srv")[0]?.login === "alice");
+      await waitFor(() =>
+        tmServer.calls.some(
+          (c) =>
+            c.method === "ChatSendServerMessage" &&
+            stripFormatting(String(c.params[0])).includes("claimed #1 Dedimania record: 0:31.000")
+        )
+      );
+
+      tmServer.emitCallback("ManiaPlanet.ModeScriptCallbackArray", [
+        "Trackmania.Event.WayPoint",
+        [
+          JSON.stringify({
+            login: "alice",
+            racetime: 30500,
+            isendrace: true,
+            curracecheckpoints: [9800, 19700, 30500],
+          }),
+        ],
+      ]);
+
+      await waitFor(() =>
+        tmServer.calls.some(
+          (c) =>
+            c.method === "ChatSendServerMessage" &&
+            stripFormatting(String(c.params[0])).includes("improved #1 Dedimania record: 0:30.500 (-0.500)")
+        )
+      );
 
       tmServer.emitCallback("ManiaPlanet.PlayerChat", [1, "alice", "/dedirecs", true]);
       await waitFor(() =>

@@ -544,13 +544,16 @@ export const dedimaniaPlugin = definePlugin({
       if (dediResult) {
         const t = sdk.getTheme(server.id);
         const playerLabel = sdk.formatPlayer(server.id, login, t.chat.text);
-        const deltaText =
-          dediResult.previousBest !== null
-            ? ` ${t.chat.success}(${formatTimeDelta(timeMs - dediResult.previousBest)})`
-            : "";
-        await server.sendChat(
-          `${playerLabel} ${t.chat.recordDedi}claimed #${dediResult.rank} Dedimania record: ${t.chat.text}${formatRaceTime(timeMs)}${deltaText}`
-        );
+        if (dediResult.previousBest !== null) {
+          const delta = formatTimeDelta(timeMs - dediResult.previousBest);
+          await server.sendChat(
+            `${playerLabel} ${t.chat.recordDedi}improved #${dediResult.rank} Dedimania record: ${t.chat.text}${formatRaceTime(timeMs)} ${t.chat.success}(${delta})`
+          );
+        } else {
+          await server.sendChat(
+            `${playerLabel} ${t.chat.recordDedi}claimed #${dediResult.rank} Dedimania record: ${t.chat.text}${formatRaceTime(timeMs)}`
+          );
+        }
       }
     });
 

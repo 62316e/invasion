@@ -2,6 +2,14 @@
 
 All notable changes to **Invasion** are documented in this file.
 
+## [0.1.46] - 2026-12-11
+
+### Added
+- **One-time Author Time & MX World Record beaten chat announcements:** Announced `<player> beat Author Time` and `<player> beat MX World Record` with time delta the first time a player beats AT or the current MX WR on a map (suppressed on subsequent runs once beaten).
+
+### Fixed
+- **Consistent `claimed` vs `improved` wording for Dedimania records:** Used `improved #N Dedimania record` when improving an existing Dedimania time and `claimed #N Dedimania record` only for a new record, matching local records.
+
 ## [0.1.45] - 2026-12-11
 
 ### Fixed

@@ -2,6 +2,7 @@ import { PERMISSIONS } from "../../modules/admin-groups/index.ts";
 import {
   definePlugin,
   formatRaceTime,
+  formatTimeDelta,
   mapLapCount,
   safeDisplayName,
   type DedimaniaService,
@@ -55,6 +56,17 @@ export const mapsPlugin = definePlugin({
     sdk.services.provide("mania-exchange", maniaExchange);
 
     const mxWrByServer = new Map<string, { mapUid: string; mapId: number | null; site: MxSite; wr: MxWorldRecord | null }>();
+    const beatenTargetsByServer = new Map<string, { mapUid: string; atLogins: Set<string>; mxLogins: Set<string> }>();
+
+    const getBeatenTargets = (serverId: string, mapUid: string) => {
+      const existing = beatenTargetsByServer.get(serverId);
+      if (existing && existing.mapUid === mapUid) {
+        return existing;
+      }
+      const fresh = { mapUid, atLogins: new Set<string>(), mxLogins: new Set<string>() };
+      beatenTargetsByServer.set(serverId, fresh);
+      return fresh;
+    };
 
     const extractMxIdFromFileName = (fileName: string | undefined): number | null => {
       if (!fileName) {
@@ -413,6 +425,11 @@ export const mapsPlugin = definePlugin({
         });
       }
       await syncJukeboxHead(server);
+      if (currentMap) {
+        getBeatenTargets(server.id, currentMap.uid);
+      } else {
+        beatenTargetsByServer.delete(server.id);
+      }
       refreshMxWr(server, currentMap?.uid ?? null, currentMap?.fileName);
     });
 
@@ -426,9 +443,48 @@ export const mapsPlugin = definePlugin({
           mapName: map.name,
           fileName: map.fileName,
         });
+        beatenTargetsByServer.set(server.id, {
+          mapUid: map.uid,
+          atLogins: new Set<string>(),
+          mxLogins: new Set<string>(),
+        });
+      } else {
+        beatenTargetsByServer.delete(server.id);
       }
       await syncJukeboxHead(server);
       refreshMxWr(server, map?.uid ?? null, map?.fileName);
+    });
+
+    sdk.events.on("finish", async ({ server, login, timeMs, map }) => {
+      const state = getBeatenTargets(server.id, map.uid);
+      const localRecs = sdk.services.get<LocalRecordStore>("local-records");
+      const prevPb = localRecs?.getPlayerRecord(map.uid, login, mapLapCount(map)) ?? null;
+      const t = sdk.getTheme(server.id);
+      const playerLabel = sdk.formatPlayer(server.id, login, t.chat.text);
+
+      if (map.authorTime > 0 && timeMs < map.authorTime) {
+        const alreadyBeatAt = state.atLogins.has(login) || (prevPb !== null && prevPb.score < map.authorTime);
+        state.atLogins.add(login);
+        if (!alreadyBeatAt) {
+          const delta = formatTimeDelta(timeMs - map.authorTime);
+          await server.sendChat(
+            `${playerLabel} ${t.chat.success}beat Author Time: ${t.chat.text}${formatRaceTime(timeMs)} ${t.chat.success}(${delta})`
+          );
+        }
+      }
+
+      const cachedWr = mxWrByServer.get(server.id);
+      const mxWr = cachedWr && cachedWr.mapUid === map.uid ? cachedWr.wr : null;
+      if (mxWr && mxWr.timeMs > 0 && timeMs < mxWr.timeMs) {
+        const alreadyBeatMx = state.mxLogins.has(login) || (prevPb !== null && prevPb.score < mxWr.timeMs);
+        state.mxLogins.add(login);
+        if (!alreadyBeatMx) {
+          const delta = formatTimeDelta(timeMs - mxWr.timeMs);
+          await server.sendChat(
+            `${playerLabel} ${t.chat.info}beat MX World Record: ${t.chat.text}${formatRaceTime(timeMs)} ${t.chat.success}(${delta})`
+          );
+        }
+      }
     });
 
     sdk.events.on("phaseChange", async ({ server, to }) => {

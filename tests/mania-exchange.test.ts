@@ -312,4 +312,132 @@ describe("mania-exchange module", () => {
       mxServer.stop(true);
     }
   });
+
+  test("announces Author Time and MX World Record beaten only once per player per map", async () => {
+    const mxServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === "/api/maps") {
+          return Response.json({
+            Results: [
+              {
+                MapId: 901,
+                MapUid: "uid_at_mx_test",
+                GbxMapName: "Target Test",
+                Uploader: { Name: "mapper" },
+                Environment: 3,
+                Vehicle: 3,
+                MoodFull: "Day",
+                TitlePack: "TMValley",
+                AwardCount: 2,
+                Length: 20000,
+              },
+            ],
+          });
+        }
+        if (url.pathname === "/api/replays") {
+          return Response.json({
+            More: false,
+            Results: [{ ReplayId: 500, ReplayTime: 28500, User: { Name: "WrHolder" } }],
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    });
+
+    const baseUrl = `http://127.0.0.1:${mxServer.port}`;
+    const mxClient = createManiaExchangeClient({
+      logger: silentLogger,
+      baseUrls: { tm: baseUrl, sm: baseUrl },
+    });
+
+    const tmServer = new MockDedicatedServer({
+      serverLogin: "tm_at_mx",
+      initialPlayers: [{ Login: "alice", NickName: "Alice", PlayerId: 1, TeamId: -1, SpectatorStatus: 0 }],
+      currentMap: {
+        UId: "uid_at_mx_test",
+        Name: "Target Test",
+        FileName: "Downloaded/mx_901.Map.Gbx",
+        Author: "mapper",
+        Environnement: "Valley",
+        Mood: "Day",
+        BronzeTime: 35000,
+        SilverTime: 32000,
+        GoldTime: 30000,
+        AuthorTime: 29000,
+        LapRace: false,
+        NbLaps: 1,
+        NbCheckpoints: 5,
+      },
+    });
+    const port = await tmServer.start();
+
+    const orchestrator = createInvasionOrchestrator(
+      {
+        databasePath: ":memory:",
+        superAdmins: ["alice"],
+        servers: [
+          {
+            id: "at_mx_srv",
+            host: "127.0.0.1",
+            port,
+            login: "SuperAdmin",
+            password: "SuperAdmin",
+          },
+        ],
+      },
+      { logger: silentLogger, maniaExchange: mxClient }
+    );
+
+    const chatBroadcasts = () =>
+      tmServer.calls
+        .filter((c) => c.method === "ChatSendServerMessage")
+        .map((c) => String(c.params[0]).replace(/\$([0-9a-fA-F]{1,3}|[a-zA-Z<>]|l\[[^\]]*\])/g, ""));
+
+    const emitFinish = (timeMs: number) => {
+      tmServer.emitCallback("ManiaPlanet.ModeScriptCallbackArray", [
+        "Trackmania.Event.WayPoint",
+        [
+          JSON.stringify({
+            login: "alice",
+            racetime: timeMs,
+            isendrace: true,
+            curracecheckpoints: [10000, 20000, timeMs],
+          }),
+        ],
+      ]);
+    };
+
+    try {
+      await orchestrator.start();
+      await waitFor(() =>
+        tmServer.calls.some(
+          (c) =>
+            (c.method === "SendDisplayManialinkPage" || c.method === "SendDisplayManialinkPageToLogin") &&
+            String(c.method === "SendDisplayManialinkPageToLogin" ? c.params[1] : c.params[0]).includes("0:28.500")
+        )
+      );
+
+      emitFinish(28800);
+      await waitFor(() => chatBroadcasts().some((m) => m.includes("beat Author Time: 0:28.800 (-0.200)")));
+      expect(chatBroadcasts().filter((m) => m.includes("beat Author Time"))).toHaveLength(1);
+      expect(chatBroadcasts().filter((m) => m.includes("beat MX World Record"))).toHaveLength(0);
+
+      emitFinish(28300);
+      await waitFor(() => chatBroadcasts().some((m) => m.includes("beat MX World Record: 0:28.300 (-0.200)")));
+      expect(chatBroadcasts().filter((m) => m.includes("beat Author Time"))).toHaveLength(1);
+      expect(chatBroadcasts().filter((m) => m.includes("beat MX World Record"))).toHaveLength(1);
+
+      emitFinish(28100);
+      await waitFor(() => chatBroadcasts().some((m) => m.includes("improved #1 local record: 0:28.100 (-0.200)")));
+      expect(chatBroadcasts().filter((m) => m.includes("beat Author Time"))).toHaveLength(1);
+      expect(chatBroadcasts().filter((m) => m.includes("beat MX World Record"))).toHaveLength(1);
+    } finally {
+      await orchestrator.stop();
+      await tmServer.stop();
+      mxServer.stop(true);
+    }
+  });
 });
